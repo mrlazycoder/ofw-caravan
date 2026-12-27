@@ -991,6 +991,8 @@ function busy(on, t, m) {
 const TABS = ['H', 'L', 'E', 'U', 'A', 'S'], TT = { H: 'DASHBOARD', L: 'REGISTRANTS', E: 'EVENTS', U: 'STAFF ACCOUNTS', A: 'AUDIT LOG', S: 'SETTINGS' };
 const SUBS = ['gen', 'brand', 'reg', 'sec', 'bak', 'mnt'], SAVE_SUBS = ['gen', 'brand', 'reg', 'sec'];
 let CURSUB = 'gen';
+const OLDMSG = 'THE BACKEND (CODE.GS IN APPS SCRIPT) IS OUTDATED. PASTE THE NEW CODE.GS, THEN DEPLOY > MANAGE DEPLOYMENTS > PENCIL > VERSION: NEW VERSION > DEPLOY. EVENTS NEED IT.';
+const oldBackend = () => VER > 0 && VER < 16;
 function applyRole() {
   const lim = ROLE === 'ENCODER' || ROLE === 'VERIFIER';
   ['E', 'U', 'A', 'S'].forEach(k => $('#n_' + k).hidden = lim);   // events, staff accounts, audit log and settings are admin-only
@@ -1000,6 +1002,7 @@ function applyRole() {
   $('#sbu').textContent = lim ? ST.name + ' (' + ST.user + ')' : 'SIGNED IN AS ADMIN';
   $('#bnew').hidden = ROLE === 'VERIFIER';
   $('#bcsv').hidden = $('#bxls').hidden = ROLE === 'VERIFIER' && !PERM.verExport;   // the admin can switch verifier downloads off in Settings
+  $('#oldbk').hidden = !(ROLE === 'ADMIN' && oldBackend());
   evLabels(); maintUI();
 }
 function openEncoder(stats) { SSTATS = stats; PW = ''; applyRole(); show('admin'); tab(ROLE === 'ENCODER' ? 'L' : 'H'); load(); }
@@ -1143,7 +1146,7 @@ function evLabels() {
 }
 async function loadEvents(quiet) {
   const r = await api({ action: 'events', pw: PW }, true, quiet);
-  if (!r.ok) { if (r.error === 'UNKNOWN ACTION') $('#oldbk').hidden = false; return quiet ? 0 : note(r.error); }
+  if (!r.ok) { const old = r.error === 'UNKNOWN ACTION' || r.error === 'RECORD NOT FOUND'; if (old) $('#oldbk').hidden = false; return quiet ? 0 : note(old ? OLDMSG : r.error); }
   $('#oldbk').hidden = true; EVS = r.events; EVA = r.active;
   if (!CUREV || !EVS.find(e => e.id === CUREV)) CUREV = EVA;
   EVV = EVS.find(e => e.id === CUREV) || EVV; evSel(); renderEvents(); evLabels();
@@ -1178,11 +1181,12 @@ async function evSave() {
   const id = $('#evid').value, er = $('#everr'); er.hidden = true;
   const o = { name: $('#evn').value.trim(), venue: $('#evv').value.trim(), date: $('#evd').value, time: $('#evt').value, max: $('#evx').value.trim(), open: $('#evo').value, deadline: $('#evdl').value, closedMsg: $('#evcm').value.trim(), desc: $('#evde').value.trim(), makeActive: !id && $('#eva').checked };
   const miss = !o.name ? 'EVENT NAME' : !o.venue ? 'VENUE' : !o.date ? 'EVENT DATE' : o.max === '' ? 'MAX REGISTRANTS' : '';
+  if (oldBackend()) { er.textContent = OLDMSG; er.hidden = false; return; }
   if (miss) { er.textContent = miss + ' IS REQUIRED.'; er.hidden = false; return; }
   if (!await ask({ t: id ? 'SAVE EVENT?' : 'CREATE EVENT?', m: id ? 'Update the details of this event?' + (o.name.toUpperCase() !== (EVS.find(x => x.id === id) || {}).name ? '\nIts registration sheet will be renamed too.' : '') : 'A new registration sheet named \"' + o.name.toUpperCase() + '\" will be added to your Google Sheet.' + (o.makeActive ? '\nIt becomes the ACTIVE event right away: public registration and staff scanning switch to it.' : ''), ok: id ? 'SAVE' : 'CREATE', k: 'gn' })) return;
   try {
     const r = await api({ action: id ? 'eventUpdate' : 'eventCreate', pw: PW, id, ...o });
-    if (!r.ok) { er.textContent = r.error === 'UNKNOWN ACTION' ? 'UPDATE YOUR APPS SCRIPT CODE AND DEPLOY A NEW VERSION FIRST.' : (r.error || 'FAILED.'); er.hidden = false; return; }
+    if (!r.ok) { er.textContent = r.error === 'UNKNOWN ACTION' || r.error === 'RECORD NOT FOUND' ? OLDMSG : (r.error || 'FAILED.'); er.hidden = false; return; }
     $('#evm').hidden = true; if (!id && o.makeActive) { CUREV = r.event.id; }
     await loadEvents(true); refreshPublic(); if (r.event.id === CUREV) load(true);
   } catch (e) { er.textContent = 'NETWORK ERROR. PLEASE TRY AGAIN.'; er.hidden = false; }
@@ -1190,12 +1194,14 @@ async function evSave() {
 async function evActivate(id) {
   const e = EVS.find(x => x.id === id); if (!e) return;
   if (!await ask({ t: 'SET ACTIVE EVENT?', m: 'Public registration, staff scanning and encoding will switch to \"' + e.name + '\" right away.', ok: 'SET ACTIVE', k: 'am' })) return;
+  if (oldBackend()) return note(OLDMSG);
   const r = await api({ action: 'eventActive', pw: PW, id }); if (!r.ok) return note(r.error);
   await loadEvents(true); refreshPublic();
 }
 async function evArch(id, flag) {
   const e = EVS.find(x => x.id === id); if (!e) return;
   if (!await ask({ t: flag ? 'ARCHIVE EVENT?' : 'RESTORE EVENT?', m: flag ? '\"' + e.name + '\" is hidden from normal use. Its registrations stay in the sheet.' : '\"' + e.name + '\" becomes available again.', ok: flag ? 'ARCHIVE' : 'RESTORE', k: flag ? 'rd' : 'gn' })) return;
+  if (oldBackend()) return note(OLDMSG);
   const r = await api({ action: 'eventArchive', pw: PW, id, archive: flag }); if (!r.ok) return note(r.error);
   await loadEvents(true);
 }
