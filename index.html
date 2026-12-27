@@ -1,536 +1,1565 @@
-/**
- * OWWA SERBISYO CARAVAN - BACKEND (Google Apps Script)
- * Setup: open your Google Sheet > Extensions > Apps Script > paste this file.
- * Project Settings > Script properties > add ADMIN_PASSWORD = (your password)
- * Deploy > New deployment > Web app > Execute as: Me | Who has access: Anyone
- */
-const VER = 16; // backend version (shown in Admin > Settings so you can confirm the latest code is deployed)
-const SHEET = 'Registrations';
-const ENC = { list: 1, update: 1, delete: 1, checkin: 1, encode: 1, logexp: 1 };   // every action that a staff token may reach through the admin API
-const ALLOW = { ENCODER: { list: 1, update: 1, delete: 1, checkin: 1, encode: 1, logexp: 1 }, VERIFIER: { list: 1, logexp: 1 } };   // what each role may actually do (VERIFIER = view only)
-function roleOf_(x) { x = String(x || '').toUpperCase(); return x === 'ENCODER' || x === 'VERIFIER' ? x : 'SCANNER'; }
-const HEAD = ['PASS ID','REGISTERED AT','LAST NAME','FIRST NAME','MIDDLE NAME','SUFFIX','BIRTHDATE','SEX',
-  'CONTACT NUMBER','EMAIL ADDRESS','PROVINCE','MUNICIPALITY','BARANGAY','STREET/LOT/HOUSE NO.','IS OFW',
-  "OFW LAST NAME","OFW FIRST NAME","OFW MIDDLE NAME","OFW SUFFIX",'RELATIONSHIP TO OFW','CATEGORY',
-  'JOBSITE','POSITION/OCCUPATION','CHECKED IN','CHECKED IN AT','CHECKED OUT AT','SCANNED BY','EMAIL SENT AT'];
-// data keys sent by the form -> columns C..W (index 2..22)
-const K = ['last','first','middle','suffix','birth','sex','phone','email','prov','muni','brgy','street',
-  'isOfw','oLast','oFirst','oMid','oSuf','rel','cat','site','pos'];
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OWWA Serbisyo Caravan Registration</title>
+<style>
+:root{--p:#1d4ed8;--p2:color-mix(in srgb,var(--p) 70%,#fff);--pd:color-mix(in srgb,var(--p) 50%,#000);--ac:#f5b700;--bg:#f3f6fc;--tx:#0f1b3d;--mu:#64748b;--bd:#d9e0ee}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+#hero{position:relative;background:linear-gradient(120deg,var(--pd),var(--p),var(--p2),var(--p));background-size:300% 300%;animation:grad 14s ease infinite;color:#fff;text-align:center;padding:34px 16px 74px;min-height:200px;display:flex;flex-direction:column;justify-content:center;align-items:center}
+#hero:after{content:"";position:absolute;left:0;right:0;bottom:0;height:5px;background:var(--ac)}
+#hero h1{margin:0;font-size:clamp(1.3rem,4.5vw,2.1rem);font-weight:800;letter-spacing:.5px;text-shadow:0 2px 8px #0005}
+#hero p{margin:6px 0 0;opacity:.92;letter-spacing:3px;font-size:.8rem;font-weight:600}
+#hero.img{animation:none;background-size:cover;background-position:center}
+#hero.notext h1,#hero.notext p,#hero.notext #logo,#hero.notext #agency{display:none}
+#steps{display:flex;gap:8px;margin-top:16px;font-size:.72rem}
+#steps span{padding:5px 13px;border-radius:99px;background:#ffffff2e;color:#fff;backdrop-filter:blur(4px)}
+#steps span.on{background:var(--ac);color:#1a1a1a;font-weight:700}
+main{max-width:780px;margin:-48px auto 40px;padding:0 14px;position:relative}main.wide{max-width:1180px}
+section{background:#fff;border-radius:18px;padding:28px;box-shadow:0 12px 34px #0b2a6f1f}
+h2{margin:0 0 12px;font-size:1.2rem;color:var(--pd)}
+.c{text-align:center}.ic{width:64px;height:64px;border-radius:50%;background:#eaf0ff;display:grid;place-items:center;font-size:30px;margin:0 auto 10px}
+.stt{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--pd);margin:26px 0 14px;padding-bottom:8px;border-bottom:2px solid #e6ecf8}
+.stt b{width:28px;height:28px;border-radius:50%;background:var(--p);color:#fff;display:grid;place-items:center;font-size:.8rem}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:14px}.full{grid-column:1/-1}
+@media(max-width:620px){.g,.two{grid-template-columns:1fr!important}section{padding:20px 16px}}
+label{display:block;font-size:.74rem;font-weight:700;margin-bottom:5px;color:#334155;letter-spacing:.3px}label i{color:#dc2626;font-style:normal}
+input,select{width:100%;height:46px;padding:0 12px;border:1.5px solid var(--bd);border-radius:10px;font-size:16px;text-transform:uppercase;background:#fff;color:var(--tx);transition:.15s}
+input[type=email],#modal input[data-h="EMAIL ADDRESS"]{text-transform:lowercase}
+input[type=color]{padding:3px;text-transform:none}input[type=checkbox]{width:auto;height:auto}
+input:focus,select:focus{outline:0;border-color:var(--p);box-shadow:0 0 0 4px #1d4ed824}input:disabled,select:disabled{background:#f1f5f9;color:#94a3b8}
+input:invalid:not(:placeholder-shown):not([type=date]){border-color:#f87171}
+button{background:linear-gradient(135deg,var(--p),var(--p2));color:#fff;border:0;border-radius:10px;padding:13px 20px;font-size:15px;font-weight:700;cursor:pointer;transition:.15s;box-shadow:0 4px 12px #1d4ed833}
+button:hover{transform:translateY(-1px);filter:brightness(1.07)}button:disabled{opacity:.6;transform:none}
+button.alt{background:#eef2fa;color:var(--pd);box-shadow:none}button.red{background:linear-gradient(135deg,#dc2626,#ef4444)}button.grn{background:linear-gradient(135deg,#15803d,#22c55e)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}.row>button{flex:1;min-width:140px}
+.note{background:#f5f8ff;border:1px solid #dbe5fb;border-left:4px solid var(--p);padding:14px 16px;border-radius:10px;font-size:.9rem;line-height:1.6;max-height:44vh;overflow:auto;text-align:left}
+.err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:12px;border-radius:10px;margin-top:14px;font-size:.9rem}
+.seg{display:flex;gap:10px}.seg label{flex:1;margin:0;cursor:pointer}.seg input{position:absolute;opacity:0;width:0;height:0}
+.seg span{display:block;text-align:center;padding:12px;border:1.5px solid var(--bd);border-radius:10px;font-weight:700;font-size:.9rem}
+.seg input:checked+span{background:var(--p);border-color:var(--p);color:#fff}
+.tk{width:340px;max-width:100%;margin:16px auto;background:#fff;border-radius:20px;overflow:hidden;text-align:center;box-shadow:0 14px 36px #0b2a6f33;border:1px solid #dbe5fb}
+.tk .th{padding:20px 12px;color:#fff;font-weight:800;font-size:1.05rem;letter-spacing:.5px}.tk img{width:100%;display:block}
+.tk .ps{background:var(--ac);color:#1a1a1a;font-weight:800;font-size:.8rem;letter-spacing:3px;padding:7px}
+.tk .bd{padding:16px 14px 6px}.tk .nm{font-size:1.2rem;font-weight:800;margin-bottom:2px}.tk small{color:#64748b;display:block;font-size:.75rem;margin:2px 0}
+.tk .qr{display:flex;justify-content:center;margin:12px 0 6px}.tk .id{font-family:Consolas,monospace;font-size:1.3rem;font-weight:800;letter-spacing:1px;margin:4px 0 12px}
+.tk .ft{border-top:2px dashed #cbd5e1;margin-top:8px;padding:10px 14px 14px;font-size:.72rem;color:#475569;font-weight:600}
+.tabs{display:flex;gap:6px;margin:14px 0}.tabs button{background:#eef2fa;color:var(--pd);box-shadow:none}.tabs button.on{background:var(--p);color:#fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:8px 0 14px}.stats div{background:linear-gradient(135deg,#eff4ff,#e0e9ff);border-radius:12px;padding:14px;text-align:center;font-size:.72rem;font-weight:700;color:var(--mu)}.stats b{display:block;font-size:1.7rem;color:var(--pd)}
+.tw{overflow:auto;max-height:62vh;border:1px solid var(--bd);border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:.82rem}th,td{padding:10px 9px;border-bottom:1px solid #edf1f9;text-align:left;white-space:nowrap}th{background:#f3f6fc;position:sticky;top:0;font-size:.7rem;letter-spacing:.5px;color:var(--mu)}tr:hover td{background:#f9fbff}
+td button{padding:6px 10px;font-size:11px;margin-right:3px;box-shadow:none}
+.bg{padding:3px 9px;border-radius:99px;font-size:.7rem;font-weight:700;background:#e2e8f0;color:#475569}.bg.y{background:#dcfce7;color:#166534}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{border:1px solid var(--bd);border-radius:14px;padding:18px}.card h3{margin:0 0 12px;font-size:.95rem;color:var(--pd)}.card .g{gap:10px}
+#modal{position:fixed;inset:0;background:#0b1b4d99;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:20px;z-index:9}#modal[hidden]{display:none}#modal>div{background:#fff;border-radius:18px;padding:22px;max-width:720px;width:100%}
+.ok{color:#166534;font-weight:700;margin-top:10px}
+textarea{width:100%;padding:10px 12px;border:1.5px solid var(--bd);border-radius:10px;font:inherit;font-size:15px;min-height:72px;resize:vertical}textarea:focus{outline:0;border-color:var(--p);box-shadow:0 0 0 4px #1d4ed824}
+#logo{max-height:88px;max-width:220px;margin-bottom:8px;filter:drop-shadow(0 3px 8px #0006);animation:flt 3.5s ease-in-out infinite}
+#agency{font-size:.72rem;letter-spacing:2px;font-weight:700;opacity:.92;margin-bottom:6px}
+.tk .th{line-height:1.3}.tk .th .ag{display:block;font-size:.6rem;letter-spacing:1.5px;opacity:.92;margin-bottom:4px}.tk .th img.lg{width:auto;max-height:56px;margin:0 auto 6px;display:block}
+@keyframes fu{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@keyframes grad{0%,100%{background-position:0 50%}50%{background-position:100% 50%}}
+@keyframes flt{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+@keyframes pop{0%{transform:scale(.3);opacity:0}60%{transform:scale(1.1)}100%{transform:scale(1);opacity:1}}
+@keyframes pls{0%{box-shadow:0 0 0 0 #22c55e77}100%{box-shadow:0 0 0 16px #22c55e00}}
+@keyframes fall{to{transform:translate3d(var(--dx),108vh,0) rotate(720deg)}}
+section:not([hidden]){animation:fu .5s ease both}
+#form .g>div,#form .seg{animation:fu .55s ease both}
+#form .g>div:nth-child(2){animation-delay:.05s}#form .g>div:nth-child(3){animation-delay:.1s}#form .g>div:nth-child(4){animation-delay:.15s}#form .g>div:nth-child(n+5){animation-delay:.2s}
+#rel:not([hidden]){animation:fu .4s ease both}
+.ic{animation:pop .6s ease both}
+#consent .grn{animation:pls 2s infinite}
+#pass .tk{animation:pop .8s .1s cubic-bezier(.2,.9,.3,1.3) both}
+#steps span{transition:.3s}
+.cf{position:fixed;top:-16px;width:9px;height:15px;z-index:99;pointer-events:none;animation:fall linear forwards}
+body.noanim *,body.noanim *:before,body.noanim *:after{animation:none!important;transition:none!important}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
-let CTX = null;   // which event's registration sheet this request works on (the ACTIVE event unless the admin picks another)
-function sh_(name) {
-  const ss = SpreadsheetApp.getActive(), nm = name || (CTX && CTX.sheet) || SHEET;
-  let s = ss.getSheetByName(nm);
-  if (!s) {
-    s = ss.insertSheet(nm);
-    s.appendRow(HEAD);
-    s.setFrozenRows(1);
-    s.getRange(1, 1, 1, HEAD.length).setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#fff');
-    s.getRange(1, 1, s.getMaxRows(), HEAD.length).setNumberFormat('@'); // keep everything as text
-  }
-  const have = s.getLastColumn();
-  if (have < HEAD.length) { // older sheet: add the new check-out / scanned-by columns
-    s.getRange(1, 1, 1, HEAD.length).setValues([HEAD]).setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#fff');
-    s.getRange(1, have + 1, s.getMaxRows(), HEAD.length - have).setNumberFormat('@');
-  }
-  return s;
-}
-function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-// Timestamps: when Google Sheets has turned the text into a real date, keep the TIME too (str_ would cut it to the day).
-function ts_(x) { return x instanceof Date ? Utilities.formatDate(x, 'Asia/Manila', 'yyyy-MM-dd HH:mm:ss') : String(x); }
-const TS_COLS = { 1: 1, 24: 1, 25: 1, 27: 1 };   // REGISTERED AT, CHECKED IN AT, CHECKED OUT AT, EMAIL SENT AT
-function str_(x) { return x instanceof Date ? Utilities.formatDate(x, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(x); }
-function cfgFile_() { const f = DriveApp.getFilesByName('osc_config.json'); return f.hasNext() ? f.next() : null; }
-
-// Saves a pasted/uploaded image (data URL) into the Drive folder "OSC Media" and returns a public link.
-// Anything that is already a normal link is returned unchanged.
-function media_(key, v) {
-  if (typeof v !== 'string' || v.indexOf('data:image/') !== 0) return v;
-  const comma = v.indexOf(','), mime = v.slice(5, v.indexOf(';'));
-  const it = DriveApp.getFoldersByName('OSC Media');
-  const folder = it.hasNext() ? it.next() : DriveApp.createFolder('OSC Media');
-  const old = folder.getFiles();
-  while (old.hasNext()) { const f = old.next(); if (f.getName().indexOf(key + '_') === 0) f.setTrashed(true); } // replace previous image
-  const ext = mime.indexOf('png') > -1 ? 'png' : 'jpg';
-  const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(v.slice(comma + 1)), mime, key + '_' + Date.now() + '.' + ext));
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  return 'https://lh3.googleusercontent.com/d/' + file.getId();
+/* ---- QR: same size on every pass ---- */
+.tk .qr img,.tk .qr canvas{width:130px!important;height:130px!important;max-width:none;padding:6px;background:#fff}
+/* ---- confirm-exit dialog ---- */
+#cx{position:fixed;inset:0;background:#0b1b4d99;display:flex;align-items:center;justify-content:center;padding:20px;z-index:9}#cx[hidden]{display:none}
+#cx>div{background:#fff;border-radius:18px;padding:24px 22px;max-width:420px;width:100%;text-align:center}#cx p{line-height:1.6;margin:0 0 4px}
+/* ---- admin: mobile layout ---- */
+@media(max-width:620px){
+  main{padding:0 10px}main.wide section{padding:18px 12px}
+  #admin h2{font-size:1.05rem;margin:0}
+  .tabs{gap:6px;margin:12px 0;flex-wrap:wrap}.tabs button{flex:1 1 calc(50% - 6px);min-width:0;padding:11px 4px;font-size:12px;letter-spacing:0;white-space:nowrap}
+  .stats{gap:6px}.stats div{padding:10px 3px;font-size:.58rem;line-height:1.25}.stats b{font-size:1.35rem}
+  .row>button{flex:1 1 calc(50% - 5px);min-width:0;padding:12px 8px;font-size:13px}
+  #login .row>button,#sv .row>button{flex-basis:100%}
+  .card{padding:14px}
+  input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-height:46px;text-align:left}
+  #sv{position:sticky;bottom:0;z-index:5;background:#fffffff2;padding:10px 0 6px;margin-top:14px;backdrop-filter:blur(6px)}#sv .row{margin-top:0}
+  #modal{padding:10px}#modal>div{padding:16px}
+  /* registrants table -> one card per person */
+  .tw{max-height:none;border:0;overflow:visible}
+  .rt,.rt tbody,.rt tr,.rt td{display:block;width:100%}
+  .rt tr:first-child{display:none}
+  .rt tr{border:1px solid var(--bd);border-radius:12px;margin:0 0 10px;padding:8px 12px;background:#fff}
+  .rt td{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border:0;padding:5px 0;white-space:normal;text-align:right;overflow-wrap:anywhere}
+  .rt td::before{content:attr(data-l);flex:none;font-size:.66rem;font-weight:700;color:var(--mu);letter-spacing:.4px;text-align:left}
+  .rt td.act{gap:6px;padding-top:10px;margin-top:4px;border-top:1px solid #edf1f9}.rt td.act::before{display:none}
+  .rt td.act button{flex:1;margin:0;padding:10px 4px;font-size:12px}
 }
 
-function getCfg_() {
-  const f = cfgFile_();
-  try { return f ? JSON.parse(f.getBlob().getDataAsString()) : {}; } catch (e) { return {}; }
-}
+.stats.s4{grid-template-columns:repeat(4,1fr)}
+.bg.o{background:#fef3c7;color:#92400e}
+@media(max-width:620px){.stats.s4{grid-template-columns:repeat(2,1fr)}.stats.s4 div{font-size:.62rem}}
+/* ---- scanner ---- */
+#cam{position:relative;border-radius:14px;overflow:hidden;background:#000;margin:14px auto 0;aspect-ratio:1/1;max-width:420px;max-height:60vh}#cam[hidden]{display:none}
+#cam video{width:100%;height:100%;object-fit:cover;display:block}
+#cam .frame{position:absolute;inset:16%;border:3px solid #fff;border-radius:16px;box-shadow:0 0 0 999px #0006;pointer-events:none}
+.rec{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid var(--bd);border-radius:10px;margin-top:6px;font-size:.82rem;align-items:center}.rec b{display:block}
+#um{position:fixed;inset:0;background:#0b1b4d99;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:20px;z-index:9}#um[hidden]{display:none}#um>div{background:#fff;border-radius:18px;padding:22px;max-width:520px;width:100%}
 
-// ======================= EVENTS (each event has its own registration sheet) =======================
-const EV_HEAD = ['EVENT ID', 'EVENT NAME', 'VENUE', 'EVENT DATE', 'EVENT TIME', 'MAX REGISTRANTS', 'REGISTRATION OPEN', 'CLOSING DATE', 'CLOSED MESSAGE', 'DESCRIPTION', 'SHEET NAME', 'ARCHIVED', 'CREATED AT', 'CREATED BY'];
-const props_ = () => PropertiesService.getScriptProperties();
-function evSheet_() { return named_('Events', EV_HEAD); }
-function activeCtx_() { const p = props_(); return { id: p.getProperty('ACTIVE_EVENT') || '', sheet: p.getProperty('ACTIVE_SHEET') || SHEET, name: p.getProperty('ACTIVE_NAME') || '' }; }
-function evObj_(r, row) {
-  return { id: String(r[0]), name: String(r[1]), venue: String(r[2] || ''), date: str_(r[3]), time: String(r[4] || ''), max: parseInt(r[5], 10) || 0, open: String(r[6]).toUpperCase() !== 'NO',
-    deadline: str_(r[7]), closedMsg: String(r[8] || ''), desc: String(r[9] || ''), sheet: String(r[10]), archived: String(r[11]).toUpperCase() === 'YES', createdAt: String(r[12] || ''), row: row };
+#ld{position:fixed;inset:0;background:#0b1b4dcc;display:flex;align-items:center;justify-content:center;padding:20px;z-index:60}#ld[hidden]{display:none}
+#ld>div{background:#fff;border-radius:18px;padding:28px 22px;max-width:380px;width:100%;text-align:center}#ld h2{font-size:1.05rem;margin:0 0 6px}#ld p{margin:0;color:var(--mu);font-size:.85rem;line-height:1.6}
+.spin{width:54px;height:54px;border-radius:50%;border:6px solid #dbe5ff;border-top-color:var(--p);margin:0 auto 16px;animation:sp .8s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+body.noanim .spin{animation:sp .8s linear infinite!important}
+#dq{position:fixed;inset:0;background:#0b1b4d99;display:flex;align-items:center;justify-content:center;padding:20px;z-index:9}#dq[hidden]{display:none}
+#dq>div{background:#fff;border-radius:18px;padding:24px 22px;max-width:420px;width:100%;text-align:center}#dq p{line-height:1.6;margin:0 0 4px}
+/* ---- scanner: full-screen live mode (logo, header and steps hidden) ---- */
+body.live{overflow:hidden}body.live #hero{display:none}
+#scan.live{position:fixed;inset:0;z-index:20;height:100dvh;max-width:none;margin:0;border-radius:0;padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom));box-shadow:none;background:var(--bg);display:flex;flex-direction:column;gap:8px;overflow:hidden;animation:none}
+#scan.live .idle{display:none!important}
+#scan.live .seg{margin:0}
+#scan.live .stats{margin:0!important;gap:6px}#scan.live .stats div{padding:6px 4px;font-size:.55rem}#scan.live .stats b{font-size:1.1rem}
+#scan.live #cam{flex:1;min-height:0;width:100%;max-width:none;max-height:none;aspect-ratio:auto;margin:0}
+#scan.live .row{margin:0!important}#scan.live #cerr{margin:0}
+/* ---- scan result pop-up ---- */
+#rm{position:fixed;inset:0;background:#0b1b4dcc;display:flex;align-items:center;justify-content:center;padding:20px;z-index:50}#rm[hidden]{display:none}
+#rmc{background:#fff;border-radius:22px;padding:26px 22px;max-width:420px;width:100%;text-align:center;border-top:8px solid #16a34a;box-shadow:0 20px 60px #0b1b4d66}
+button[hidden]{display:none!important}
+/* ---- flat line icons ---- */
+.i{width:1.15em;height:1.15em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.22em;margin-right:.45em;flex:none}
+.ic .i{width:32px;height:32px;margin:0;vertical-align:0;color:var(--p)}
+.ic.rd{background:#fee2e2}.ic.rd .i{color:#dc2626}.ic.am{background:#fef3c7}.ic.am .i{color:#d97706}.ic.gn{background:#dcfce7}.ic.gn .i{color:#16a34a}
+.seg span .i{width:1.2em;height:1.2em}
+/* ---- scanner v2: square camera, bigger start button, progress overlay ---- */
+#scan #scb{flex:1 1 100%;min-height:66px;padding:16px 20px;font-size:1.15rem;letter-spacing:.5px;border-radius:14px}
+#scan #scb .i{width:1.4em;height:1.4em}
+#scan:not(.live) #scb{animation:pls2 2s infinite}
+@keyframes pls2{0%{box-shadow:0 0 0 0 #1d4ed899}100%{box-shadow:0 0 0 16px #1d4ed800}}
+#scan.live{justify-content:center}
+#scan.live #cam{flex:none;width:min(100%,54dvh);height:auto;aspect-ratio:1/1;margin:0 auto}
+#scan.live #scb{flex:1 1 55%;min-height:60px}#scan.live #torch{flex:1 1 35%;min-height:60px}
+.hint{display:none;text-align:center;font-size:.78rem;font-weight:700;color:var(--mu);letter-spacing:.4px}#scan.live .hint{display:block}
+#cam .frame:after{content:"";position:absolute;left:5%;right:5%;height:3px;border-radius:2px;background:var(--ac);box-shadow:0 0 12px var(--ac);animation:sw 2s ease-in-out infinite alternate}
+@keyframes sw{from{top:6%}to{top:92%}}
+#sk{position:fixed;inset:0;background:#0b1b4dd9;display:flex;align-items:center;justify-content:center;padding:20px;z-index:45}#sk[hidden]{display:none}
+#sk>div{background:#fff;border-radius:18px;padding:26px 22px;max-width:340px;width:100%;text-align:center}#sk h2{font-size:1.05rem;margin:0 0 8px}#sk p{margin:0;color:var(--mu);font-size:.9rem;line-height:1.7}#sk b{color:var(--tx);font-family:Consolas,monospace}
+/* ---- full-screen scanner: blue title header + balanced spacing ---- */
+.lvh{display:none}
+#scan.live .lvh{display:block;flex:none;margin:calc(-1*max(10px,env(safe-area-inset-top))) -10px 6px;padding:calc(max(10px,env(safe-area-inset-top)) + 10px) 16px 14px;background:linear-gradient(135deg,var(--pd),var(--p));color:#fff;text-align:center;border-bottom:4px solid var(--ac);border-radius:0 0 20px 20px;box-shadow:0 8px 20px #0b2a6f33}
+#lvt{font-weight:800;font-size:1.1rem;letter-spacing:.6px}#lvs{font-size:.7rem;letter-spacing:3px;opacity:.9;margin-top:3px}
+#lvm{display:inline-block;margin-top:9px;padding:4px 14px;border-radius:99px;background:var(--ac);color:#1a1a1a;font-weight:800;font-size:.68rem;letter-spacing:1px}
+#scan.live{justify-content:flex-start}
+#scan.live .seg{margin:auto 0 0!important}#scan.live .seg span{padding:14px 8px}
+#scan.live .row{margin:0 0 auto!important}
+#scan.live .stats div{padding:10px 6px;font-size:.62rem}#scan.live .stats b{font-size:1.5rem}
+/* ---- full-screen scanner: richer look ---- */
+#scan.live{background:radial-gradient(circle at 12% 88%,#1d4ed822,transparent 45%),radial-gradient(circle at 92% 22%,#f5b70026,transparent 42%),var(--bg)}
+#lvl{max-height:36px;max-width:150px;margin:0 auto 6px;display:block;filter:drop-shadow(0 2px 4px #0005)}
+#lvc{font-size:.64rem;letter-spacing:1.5px;opacity:.85;margin-top:7px;font-weight:600}
+#scan.live #cam{box-shadow:0 0 0 4px #fff,0 0 0 7px var(--p),0 16px 36px #0b2a6f55}
+#cam .frame{border:0;border-radius:6px;box-shadow:0 0 0 999px #0005;background:
+linear-gradient(#fff,#fff) 0 0/36px 5px no-repeat,linear-gradient(#fff,#fff) 0 0/5px 36px no-repeat,
+linear-gradient(#fff,#fff) 100% 0/36px 5px no-repeat,linear-gradient(#fff,#fff) 100% 0/5px 36px no-repeat,
+linear-gradient(#fff,#fff) 0 100%/36px 5px no-repeat,linear-gradient(#fff,#fff) 0 100%/5px 36px no-repeat,
+linear-gradient(#fff,#fff) 100% 100%/36px 5px no-repeat,linear-gradient(#fff,#fff) 100% 100%/5px 36px no-repeat}
+.lastc{display:none}#scan.live .lastc{display:block;flex:none;margin-top:auto}
+.lk{border:1.5px solid var(--bd);background:#fff;border-radius:14px;padding:10px 14px;text-align:center;line-height:1.45;box-shadow:0 4px 14px #0b2a6f14}
+.lk small{display:block;font-size:.62rem;font-weight:700;letter-spacing:1px;opacity:.8}.lk b{display:block;font-size:1.05rem}.lk span{font-size:.76rem;font-weight:700}
+#scan.live .row{margin:0!important}
+#scan.live .stats div{box-shadow:0 3px 10px #0b2a6f14}
+/* ---- scanner: content centered under the header ---- */
+#scan.live .row{margin:0 0 auto!important}
+/* ---- scanner: flat header, elements moved up, manual ID entry ---- */
+#scan.live .lvh{border-radius:0;margin-bottom:0}
+#scan.live{gap:10px}
+#scan.live .seg{margin:0!important}
+#scan.live .row{margin:0!important}
+.lman{display:none}#scan.live .lman{display:block;flex:none}
+.lman label{margin-bottom:6px;text-align:center}.lman .mr{display:flex;gap:8px}.lman input{height:54px;font-size:17px}.lman button{padding:0 22px;white-space:nowrap}
+/* ---- steps label only on the registration pages (display:flex was overriding [hidden]) ---- */
+#steps[hidden]{display:none}
+/* ---- scanner: no long-press menus / accidental selection on the camera screen ---- */
+#scan{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+#scan input{-webkit-user-select:text;user-select:text}
+#cam video{pointer-events:none}
+#rm button{touch-action:manipulation}
+/* ---- built-in browser notice ---- */
+#iab{position:sticky;top:0;z-index:70;background:#fff7e6;border-bottom:2px solid var(--ac);padding:10px 12px;font-size:.8rem;color:#7a4b00;text-align:center;line-height:1.5}
+#iab[hidden]{display:none}#iab .r{display:flex;gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap}#iab button{padding:8px 14px;font-size:.78rem;box-shadow:none}
+body.live #iab{display:none}
+/* ---- admin v2: neat tabs, dashboard, filters ---- */
+.tabs{display:flex;flex-wrap:nowrap;gap:4px;margin:14px 0;overflow-x:auto;background:#eef2fa;padding:5px;border-radius:14px;position:sticky;top:6px;z-index:30;box-shadow:0 4px 14px #0b2a6f14;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:1 0 auto;min-width:0;background:transparent;color:var(--mu);box-shadow:none;padding:11px 16px;font-size:.76rem;letter-spacing:.5px;display:flex;align-items:center;justify-content:center;gap:7px;border-radius:10px;white-space:nowrap}
+.tabs button.on{background:#fff;color:var(--p);box-shadow:0 2px 8px #0b2a6f22}.tabs button:hover{transform:none;filter:none;background:#ffffff99}.tabs button.on:hover{background:#fff}
+.dh{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.dh small{display:block;color:var(--mu);font-size:.68rem;font-weight:700;letter-spacing:.5px}.ar{display:flex;gap:6px;align-items:center;margin:0;font-size:.7rem}
+.kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.kpi{border-radius:14px;padding:16px 14px;background:#fff;border:1px solid var(--bd);border-left:5px solid var(--p);box-shadow:0 4px 14px #0b2a6f12}
+.kpi b{display:block;font-size:1.9rem;line-height:1.1;color:var(--pd)}.kpi span{font-size:.64rem;font-weight:700;letter-spacing:.6px;color:var(--mu)}
+.kpi.gn{border-left-color:#16a34a}.kpi.o{border-left-color:#f59e0b}.kpi.p{border-left-color:#8b5cf6}
+.pg{height:14px;background:#e6ecf8;border-radius:8px;overflow:hidden}.pg i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,#22c55e,#16a34a);transition:width .8s}
+.cg{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.hb{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:.76rem}.hb span{flex:0 0 40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.hb .tr{flex:1;background:#eef2fa;border-radius:6px;height:12px}.hb .tr i{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,var(--p),var(--p2));transition:width .8s}.hb b{width:30px;text-align:right}
+.em{color:var(--mu);font-size:.8rem;text-align:center;padding:14px 0}
+.vb{display:flex;align-items:flex-end;gap:3px;height:160px}.vb>div{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-width:0}
+.vb em{font-style:normal;font-size:.56rem;color:var(--mu);font-weight:700;height:14px}.vb i{display:block;width:100%;border-radius:4px 4px 0 0;background:linear-gradient(180deg,var(--p2),var(--p))}.vb u{text-decoration:none;font-size:.54rem;color:var(--mu);height:14px;margin-top:3px;white-space:nowrap}
+.fb{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px}.cn{font-size:.72rem;font-weight:700;color:var(--mu);margin:10px 2px 0}
+.pgr{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:12px;font-size:.76rem;font-weight:700;color:var(--mu)}.pgr button{padding:9px 16px;font-size:12px;box-shadow:none}
+.ntc{background:#fff7e6;border:1.5px solid var(--ac);color:#7a4b00;border-radius:12px;padding:11px 14px;margin-bottom:12px;font-weight:600;font-size:.88rem;text-align:center;white-space:pre-line}
+@media(max-width:700px){.cg{grid-template-columns:1fr}.fb{grid-template-columns:1fr 1fr}.fb #q{grid-column:1/-1}.tabs button{padding:10px 12px}}
+/* ---- full-view access pass ---- */
+#pass .tk{cursor:zoom-in}.zt{font-size:.78rem;color:var(--mu);margin:0;font-weight:600}
+#zp{position:fixed;inset:0;z-index:95;background:#050d2ce6;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-out}
+#zp .tk{margin:0;flex:none;transform:scale(var(--k,1));animation:zin .45s cubic-bezier(.2,.9,.3,1.2) both;box-shadow:0 0 0 3px #fff,0 24px 70px #000b,0 0 60px #3b82f666}
+#zp .zh{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);left:0;right:0;text-align:center;color:#fff;font-size:.72rem;font-weight:700;letter-spacing:1.5px;animation:zfade .6s 2.6s both}
+@keyframes zin{from{transform:scale(calc(var(--k,1)*.8));opacity:0}to{transform:scale(var(--k,1));opacity:1}}
+@keyframes zfade{to{opacity:0;visibility:hidden}}
+/* ---- icon action buttons ---- */
+td.act button.ib{width:auto;height:auto;padding:7px 10px;margin-right:4px;display:inline-flex;align-items:center;justify-content:center;gap:5px;border-radius:9px;font-size:11px;white-space:nowrap}
+.ib .i{width:15px;height:15px;margin:0}.ib span{display:inline}
+@media(max-width:620px){.rt td.act{min-width:0}.rt td.act button.ib{flex:1 1 0;min-width:0;height:44px;margin:0;padding:0}.ib span{display:none}.ib .i{width:21px;height:21px;margin:0}}
+/* ---- manual ID entry: while typing, hide the camera so the box stays above the keyboard ---- */
+#scan.live{overflow-y:auto}
+#scan.typing .seg,#scan.typing .stats,#scan.typing #cam,#scan.typing .hint,#scan.typing .row{display:none!important}
+#scan.typing .lman{margin-top:14px}#scan.typing .lman label{font-size:.85rem}
+/* ---- confirmation modal + relocated sign-out ---- */
+#cf{position:fixed;inset:0;background:#0b1b4d99;display:flex;align-items:center;justify-content:center;padding:20px;z-index:85}#cf[hidden]{display:none}
+#cf>div{background:#fff;border-radius:18px;padding:26px 22px 22px;max-width:400px;width:100%;text-align:center;animation:pop .3s ease both}#cf h2{margin:0 0 8px}#cf p{line-height:1.6;margin:0;color:var(--mu);font-size:.92rem;white-space:pre-line}
+.so{text-align:center;margin-top:12px}.so button{background:none;color:var(--mu);box-shadow:none;font-size:12px;padding:8px 14px}.so button:hover{transform:none;filter:none;color:var(--tx)}
+/* ---- subtle admin sign-out icon (top right) ---- */
+.ah{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.lo{width:38px;height:38px;padding:0;border-radius:50%;background:transparent;color:var(--tx);box-shadow:none;opacity:.4;display:inline-flex;align-items:center;justify-content:center;transition:.2s}
+.lo:hover,.lo:focus-visible{opacity:1;background:#eef2fa;transform:none;filter:none}.lo .i{width:20px;height:20px;margin:0}
+#ft{text-align:center;font-size:.72rem;font-weight:600;color:var(--mu);padding:4px 14px 26px;letter-spacing:.3px}#ft:empty,body.live #ft{display:none}
+#zp .zd{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);transform:translateX(-50%);white-space:nowrap;padding:14px 24px;box-shadow:0 8px 26px #0009;cursor:pointer}#zp .zd:hover{transform:translateX(-50%)}
+#rs{position:fixed;inset:0;background:#0b1b4d99;display:flex;align-items:center;justify-content:center;padding:20px;z-index:80;overflow:auto}#rs[hidden]{display:none}
+#rs>div{background:#fff;border-radius:18px;padding:26px 22px 22px;max-width:420px;width:100%;text-align:center;animation:pop .3s ease both}#rs h2{margin:0 0 8px}#rs p{line-height:1.6;margin:0;color:var(--mu);font-size:.88rem}
+.sw{text-align:center;margin:18px 0 0;font-size:.85rem;color:var(--mu)}.sw a{color:var(--p);font-weight:700;text-decoration:none}.sw a:hover{text-decoration:underline}
+.bg.r{background:#fee2e2;color:#991b1b}.tabs button[hidden]{display:none}
+/* ---- manual encoding ---- */
+.encbar,.encopt,.encshow{display:none}
+body.enc .encbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#fff7e6;border:1.5px solid var(--ac);border-radius:12px;padding:10px 14px;margin:14px 0 12px}
+body.enc .encbar small{display:block;color:#7a4b00;font-weight:700;font-size:.7rem;letter-spacing:.4px}body.enc .encbar button{padding:8px 14px;font-size:12px}
+body.enc .encopt{display:block;margin-bottom:14px}body.enc .encshow{display:inline-flex}
+/* ---- full details of a registrant ---- */
+#dm{position:fixed;inset:0;background:#0b1b4d99;display:flex;align-items:flex-start;justify-content:center;padding:20px;z-index:100;overflow:auto}#dm[hidden]{display:none}
+#dm>div{background:#fff;border-radius:18px;padding:22px;max-width:560px;width:100%;margin:auto;animation:pop .3s ease both}#dm h2,#dm>div>p{text-align:center}
+.dt{margin:18px 0 4px;font-size:.7rem;font-weight:800;letter-spacing:1px;color:var(--p);border-bottom:2px solid #e6ecf8;padding-bottom:4px}
+.dr{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #f1f5fb;font-size:.85rem}.dr span{color:var(--mu);font-weight:700;font-size:.72rem;letter-spacing:.3px;flex:0 0 40%}.dr b{text-align:right;word-break:break-word}
+/* ================= SIDEBAR APP LAYOUT (admin / staff workspace) ================= */
+body.adm #hero,body.adm #ft,body.adm #ntc{display:none}
+body.adm main{max-width:none;margin:0;padding:0}
+section#admin{padding:0;background:transparent;box-shadow:none;border-radius:0;animation:none}
+.app{display:grid;grid-template-columns:268px minmax(0,1fr);align-items:start;min-height:100vh;min-height:100dvh}
+.sb{position:sticky;top:0;height:100vh;height:100dvh;background:linear-gradient(185deg,var(--pd),#081a4a);color:#fff;display:flex;flex-direction:column;padding:20px 14px 14px;overflow-y:auto;box-shadow:4px 0 24px #0b2a6f33}
+.sbh{display:flex;align-items:center;gap:10px;padding:0 6px 16px;border-bottom:1px solid #ffffff22}.sbh img{max-height:44px;max-width:54px;border-radius:8px;background:#ffffff18;padding:3px}
+.sbh b{display:block;font-size:.92rem;line-height:1.25;letter-spacing:.3px}.sbh small{display:block;margin-top:3px;font-size:.62rem;font-weight:800;letter-spacing:1.5px;color:var(--ac)}
+.sbev{padding:14px 6px 6px}.sbev label{color:#ffffffaa;font-size:.62rem;letter-spacing:1.5px;margin-bottom:6px}
+.sbev select{height:44px;background:#ffffff14;border-color:#ffffff33;color:#fff;font-size:14px;font-weight:700}.sbev select option{color:#111;background:#fff}
+.sbev b{display:block;font-size:.88rem;line-height:1.3}.sbev #evinfo{margin-top:6px;font-size:.7rem;font-weight:600;color:#ffffffbb;line-height:1.5}
+.sbn{display:flex;flex-direction:column;gap:4px;padding:12px 0;flex:1}
+.sbn button{display:flex;align-items:center;gap:12px;justify-content:flex-start;width:100%;text-align:left;background:transparent;color:#cdd8f6;box-shadow:none;border-radius:12px;padding:13px 14px;font-size:.8rem;font-weight:700;letter-spacing:.6px}
+.sbn button:hover{background:#ffffff14;color:#fff;transform:none;filter:none}.sbn button.on{background:#ffffff22;color:#fff;box-shadow:inset 3px 0 0 var(--ac)}
+.sbn button[hidden]{display:none}.sbn .i{width:19px;height:19px;margin:0}
+.sbf{border-top:1px solid #ffffff22;padding-top:12px}.sbu{font-size:.7rem;font-weight:700;color:#ffffffbb;padding:0 6px 10px;word-break:break-word}
+.sbo{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;background:#ffffff14;color:#fff;box-shadow:none;border-radius:12px;padding:11px;font-size:.78rem;letter-spacing:.6px}.sbo:hover{background:#ef444455;transform:none;filter:none}.sbo .i{margin:0}
+.mn{padding:22px 26px 40px;min-width:0}
+.tb{display:flex;align-items:center;gap:12px;margin-bottom:16px}.tb h2{margin:0;font-size:1.25rem}.tb small{display:block;color:var(--mu);font-weight:700;font-size:.72rem;letter-spacing:.4px;margin-top:2px}
+.hb{display:none;width:42px;height:42px;padding:0;align-items:center;justify-content:center;background:#fff;color:var(--pd);box-shadow:0 2px 10px #0b2a6f1f;border-radius:12px}.hb .i{margin:0;width:22px;height:22px}
+.sbd{display:none}
+.mn>[id^="tab"]:not([hidden]){background:#fff;border-radius:16px;padding:20px;box-shadow:0 6px 20px #0b2a6f12}
+.tw{background:#fff}
+.evn{background:#fff7e6;border:1.5px solid var(--ac);color:#7a4b00;border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:.84rem;line-height:1.5}
+.stabs{display:flex;gap:4px;overflow-x:auto;border-bottom:2px solid #e6ecf8;margin:-4px 0 18px;scrollbar-width:none}.stabs::-webkit-scrollbar{display:none}
+.stabs button{background:none;color:var(--mu);box-shadow:none;border-radius:0;padding:12px 16px;font-size:.76rem;letter-spacing:.5px;border-bottom:3px solid transparent;margin-bottom:-2px;white-space:nowrap}
+.stabs button:hover{transform:none;filter:none;color:var(--pd)}.stabs button.on{color:var(--p);border-bottom-color:var(--p)}
+.evh{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;background:linear-gradient(135deg,#eff4ff,#e0e9ff);border-radius:14px;padding:14px 16px;margin-bottom:14px}.evh b{display:block;color:var(--pd);font-size:1.05rem}.evh small{color:var(--mu);font-weight:700;font-size:.72rem}
+.evg{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.evc{border:1.5px solid var(--bd);border-radius:14px;padding:16px;background:#fff;display:flex;flex-direction:column;gap:8px}.evc.act{border-color:var(--p);box-shadow:0 6px 20px #1d4ed822}.evc.arc{opacity:.7}
+.evt{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap}.evt b{font-size:1rem;color:var(--pd)}.evt>span{display:flex;gap:4px;flex-wrap:wrap}
+.evm{font-size:.82rem;line-height:1.5}.evm span{display:inline-block;min-width:56px;color:var(--mu);font-weight:700;font-size:.64rem;letter-spacing:.5px}
+.evp{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:.78rem;font-weight:700;flex-wrap:wrap}
+.evb{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:6px}.evb button{padding:8px 12px;font-size:12px;flex:1 1 auto;box-shadow:none}
+#evm{position:fixed;inset:0;background:#0b1b4d99;display:flex;align-items:flex-start;justify-content:center;padding:20px;z-index:55;overflow:auto}#evm[hidden]{display:none}
+#evm>div{background:#fff;border-radius:18px;padding:24px;max-width:600px;width:100%;margin:auto;animation:pop .3s ease both}#evm h2{margin-top:0}
+#evline{font-size:.8rem;font-weight:600;letter-spacing:1px;opacity:.95;margin-top:6px}#hero.notext #evline{display:none}
+@media(max-width:900px){
+ .app{display:block}
+ .sb{position:fixed;left:0;top:0;bottom:0;width:276px;height:auto;z-index:90;transform:translateX(-102%);transition:transform .25s ease}
+ body.nav-open .sb{transform:none}
+ .sbd{position:fixed;inset:0;background:#0b1b4d99;z-index:80}body.nav-open .sbd{display:block}
+ .hb{display:inline-flex}.mn{padding:12px 12px 34px}
+ .tb{position:sticky;top:0;z-index:30;background:var(--bg);padding:8px 0;margin-bottom:8px}
+ .mn>[id^="tab"]:not([hidden]){padding:14px}
+ .evg{grid-template-columns:1fr}
 }
-function evAll_() { return evSheet_().getDataRange().getValues().slice(1).map((r, i) => r[0] ? evObj_(r, i + 2) : null).filter(Boolean); }
-function getEvent_(id) { return evAll_().find(e => e.id === id) || null; }
-function setActive_(e) { const p = props_(); p.setProperty('ACTIVE_EVENT', e.id); p.setProperty('ACTIVE_SHEET', e.sheet); p.setProperty('ACTIVE_NAME', e.name); }
-function ensureEvents_() {   // first run: turn the existing "Registrations" sheet into the first event
-  if (props_().getProperty('ACTIVE_EVENT')) return;
-  let all = evAll_();
-  if (!all.length) {
-    const c = getCfg_();
-    evSheet_().appendRow(['EV' + Utilities.getUuid().replace(/-/g, '').slice(0, 6).toUpperCase(), String(c.siteTitle || 'OWWA SERBISYO CARAVAN').toUpperCase(), '', '', '', c.maxReg || 0, c.regOpen === false ? 'NO' : 'YES', c.deadline || '', c.closedMsg || '', '', SHEET, '', now_(), 'SYSTEM']);
-    all = evAll_();
-  }
-  setActive_(all.find(e => !e.archived) || all[0]);
+</style>
+</head>
+<body>
+<div id="iab" hidden><b>YOU ARE USING A BUILT-IN BROWSER (MESSENGER / FACEBOOK).</b><br>Saving your access pass and using the camera may not work here. Please open this page in your phone's browser.
+  <div class="r"><button id="iabo" onclick="openExt()">OPEN IN CHROME</button><button class="alt" onclick="copyLink()" id="iabc">COPY LINK</button><button class="alt" onclick="$('#iab').hidden=true">&times;</button></div>
+  <div id="iabh" style="margin-top:6px;font-size:.74rem"></div></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-ok" viewBox="0 0 24 24"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1"/><path d="m9 11 3 3L22 4"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-user-plus" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
+<symbol id="i-ext" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3z"/><path d="M12 9v4M12 17h.01"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-login" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+<symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+<symbol id="i-flash" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M8 16v-5M13 16V7M18 16v-8"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></symbol>
+<symbol id="i-brush" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 22a10 10 0 1 1 10-10c0 2.5-2 3-4 3h-2a2 2 0 0 0-1 3.7c.6.5.6 1.3 0 1.8A5 5 0 0 1 12 22Z"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-6.7L3 9"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></symbol>
+<symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/></symbol>
+<symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.6-.6-.6-2.6Z"/></symbol>
+<symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></symbol>
+<symbol id="i-log" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 21c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/><path d="M17 4.5a3.5 3.5 0 0 1 0 7M22 21c0-3-1.5-5-4-6"/></symbol>
+</defs></svg>
+<div id="hero"><img id="logo" hidden alt="Logo"><div id="agency"></div><h1>OWWA SERBISYO CARAVAN</h1><p>ONLINE REGISTRATION</p><div id="evline"></div>
+  <div id="steps"><span>1 CONSENT</span><span>2 DETAILS</span><span>3 ACCESS PASS</span></div></div>
+<main id="main"><div id="ntc" class="ntc" hidden></div>
+
+<section id="consent" class="c">
+  <div class="ic"><svg class="i"><use href="#i-shield"/></svg></div>
+  <h2>DATA PRIVACY CONSENT NOTICE</h2>
+  <div class="note" id="cnote">
+    <p>In compliance with the <b>Data Privacy Act of 2012 (Republic Act No. 10173)</b>, the organizers of the OWWA Serbisyo Caravan collect your personal information solely for event registration, verification of identity and eligibility, queue management, and service delivery during the caravan.</p>
+    <p>Your information will be kept confidential, accessed only by authorized personnel, and will not be shared with third parties except as required by law. By proceeding, you confirm that the information you provide is true and correct, and you consent to its collection and processing for the stated purposes.</p>
+    <p>You may request correction or deletion of your data by contacting the event organizers.</p>
+  </div>
+  <div class="row"><button class="grn" onclick="show('form')"><svg class="i"><use href="#i-check"/></svg>I ACCEPT &amp; PROCEED</button><button class="red" onclick="show('declined')"><svg class="i"><use href="#i-x"/></svg>I DO NOT ACCEPT</button></div>
+  <p style="margin:16px 0 0;font-size:.85rem"><a href="#" onclick="show('getpass');return false" style="color:var(--p);font-weight:700">ALREADY REGISTERED? GET YOUR ACCESS PASS</a></p>
+</section>
+
+<section id="getpass" hidden>
+  <h2>GET YOUR ACCESS PASS</h2>
+  <p style="color:var(--mu);font-size:.9rem;margin-top:0">Enter the Pass ID shown on your access pass (also in your confirmation email) and your birthdate.</p>
+  <div class="g"><div><label>PASS ID</label><input id="gid" placeholder="OSC-0001-ABC" autocomplete="off"></div><div><label>BIRTHDATE</label><input id="gbd" type="date"></div></div>
+  <div id="gerr" class="err" hidden></div>
+  <div class="row"><button id="gbtn" onclick="findPass()">FIND MY ACCESS PASS</button><button class="alt" onclick="show('consent')">BACK</button></div>
+</section>
+
+<section id="declined" hidden class="c">
+  <div class="ic rd"><svg class="i"><use href="#i-ban"/></svg></div><h2>REGISTRATION CANCELLED</h2>
+  <p>You chose not to accept the Data Privacy Consent Notice, so we cannot proceed with your registration. You may now close this page.</p>
+  <button class="alt" onclick="show('consent')">GO BACK</button>
+</section>
+
+<section id="maint" hidden class="c"><div class="ic am"><svg class="i"><use href="#i-wrench"/></svg></div><h2>SYSTEM UNDER MAINTENANCE</h2><p id="mmsgp" style="color:var(--mu)"></p><button class="alt" onclick="location.reload()">TRY AGAIN</button></section>
+
+<section id="closed" hidden class="c"><div class="ic am"><svg class="i"><use href="#i-clock"/></svg></div><h2>REGISTRATION CLOSED</h2><p id="cmsg" style="color:var(--mu)"></p></section>
+
+<section id="form" hidden>
+  <div class="c">
+    <h2 style="font-size:1.4rem;margin:0">REGISTRATION FORM</h2>
+    <p style="font-size:.85rem;color:var(--mu);margin:6px 0 0">Fields marked with <i style="color:#dc2626;font-style:normal">*</i> are required. Entries are automatically converted to CAPITAL LETTERS (email stays lowercase).</p>
+  </div>
+  <div class="encbar"><div><b>MANUAL ENCODING</b><small id="encw"></small></div><button type="button" class="alt" onclick="encExit()">&larr; BACK TO WORKSPACE</button></div>
+  <div class="encopt"><div class="g">
+    <div class="full"><label style="display:flex;gap:8px;align-items:flex-start;line-height:1.5"><input type="checkbox" id="econs"><span>I CONFIRM THAT THE REGISTRANT HAS GIVEN CONSENT TO THE DATA PRIVACY NOTICE.</span></label></div>
+  </div></div>
+  <form id="f" autocomplete="off" novalidate>
+    <div class="stt"><b>1</b>PERSONAL INFORMATION</div>
+    <div class="g">
+      <div><label>LAST NAME <i>*</i></label><input id="last" required></div>
+      <div><label>FIRST NAME <i>*</i></label><input id="first" required></div>
+      <div><label>MIDDLE NAME</label><input id="middle"></div>
+      <div><label>SUFFIX</label><select id="suffix"><option>N/A</option><option>JR.</option><option>SR.</option><option>II</option><option>III</option><option>IV</option><option>V</option></select></div>
+      <div><label>BIRTHDATE <i>*</i></label><input id="birth" type="date" required></div>
+      <div><label>SEX <i>*</i></label><select id="sex" required><option value="">SELECT</option><option>MALE</option><option>FEMALE</option></select></div>
+      <div><label>CONTACT NUMBER <i>*</i></label><input id="phone" inputmode="numeric" placeholder="09##-###-####" maxlength="13" required pattern="09[0-9]{2}-[0-9]{3}-[0-9]{4}"></div>
+      <div><label>EMAIL ADDRESS <i>*</i></label><input id="email" type="email" inputmode="email" placeholder="name@email.com" required></div>
+      <div><label>PROVINCE (REGION 3) <i>*</i></label><select id="prov" required></select></div>
+      <div><label>MUNICIPALITY / CITY <i>*</i></label><select id="muni" required disabled></select></div>
+      <div><label>BARANGAY <i>*</i></label><select id="brgy" required disabled></select></div>
+      <div><label>STREET / LOT / HOUSE NUMBER</label><input id="street"></div>
+    </div>
+
+    <div class="stt"><b>2</b>OFW INFORMATION</div>
+    <label>ARE YOU THE OFW? <i>*</i></label>
+    <div class="seg"><label><input type="radio" name="isOfw" value="YES" checked><span>YES</span></label><label><input type="radio" name="isOfw" value="NO"><span>NO</span></label></div>
+    <div id="rel" hidden>
+      <div class="g" style="margin-top:14px">
+        <div><label>OFW'S LAST NAME <i>*</i></label><input id="oLast"></div>
+        <div><label>OFW'S FIRST NAME <i>*</i></label><input id="oFirst"></div>
+        <div><label>OFW'S MIDDLE NAME</label><input id="oMid"></div>
+        <div><label>OFW'S SUFFIX <i>*</i></label><select id="oSuf"><option>N/A</option><option>JR.</option><option>SR.</option><option>II</option><option>III</option><option>IV</option><option>V</option></select></div>
+        <div class="full"><label>RELATIONSHIP TO OFW <i>*</i></label><select id="relSel"><option value="">SELECT</option><option>SPOUSE</option><option>CHILD</option><option>PARENT</option><option>SIBLING</option><option>GRANDPARENT</option><option>OTHER RELATIVE</option><option>OTHER</option></select></div>
+      </div>
+    </div>
+    <div class="g" style="margin-top:14px">
+      <div><label>CATEGORY <i>*</i></label><select id="cat" required><option value="">SELECT</option><option>LAND-BASED</option><option>SEA-BASED</option></select></div>
+      <div><label>JOBSITE (COUNTRY) <i>*</i></label><select id="site" required></select></div>
+      <div class="full"><label>POSITION / OCCUPATION <i>*</i></label><input id="pos" required></div>
+    </div>
+    <div id="err" class="err" hidden></div>
+    <div class="row"><button type="submit" id="sub">SUBMIT REGISTRATION</button></div>
+  </form>
+</section>
+
+<section id="done" hidden class="c">
+  <div class="ic gn"><svg class="i"><use href="#i-ok"/></svg></div>
+  <h2 id="dh">THANK YOU FOR REGISTERING FOR THE OWWA SERBISYO CARAVAN!</h2>
+  <p id="dp" style="color:var(--mu)">Here is your Access Pass. Please present it at the venue &mdash; it will serve as your pass for the event.</p>
+  <div id="pass"></div>
+  <p class="zt">TAP THE ACCESS PASS TO VIEW IT FULL SIZE &mdash; GOOD FOR A CLEAR SCREENSHOT</p>
+  <div id="iabtip" class="note" hidden style="margin-top:12px"><b>CAN'T SAVE THE PASS HERE?</b><br>Take a screenshot of it, or check your email &mdash; the pass image is attached. You can also open this site in Chrome / Safari, tap <b>ALREADY REGISTERED? GET YOUR ACCESS PASS</b>, and enter your Pass ID and birthdate.</div>
+  <p id="mailmsg" hidden style="font-size:.85rem;font-weight:700;color:var(--mu);margin:12px 0 0"></p>
+  <div class="row"><button onclick="dl()"><svg class="i"><use href="#i-download"/></svg>DOWNLOAD ACCESS PASS</button><button class="alt" onclick="nextReg()"><svg class="i"><use href="#i-plus"/></svg>REGISTER ANOTHER PERSON</button><button class="alt encshow" onclick="encExit()">&larr; BACK TO WORKSPACE</button></div>
+  <p style="font-size:.8rem;color:#64748b">Tip: save the image or take a screenshot. A copy of your Pass ID was also sent to your email.</p>
+</section>
+
+<section id="login" hidden>
+  <h2>ADMIN LOGIN</h2>
+  <label>PASSWORD</label><input id="pw" type="password" style="text-transform:none">
+  <div id="lerr" class="err" hidden></div>
+  <div class="row"><button onclick="adminLogin()">LOGIN</button></div>
+  <p class="sw">Not an administrator? <a href="#scan" onclick="toStaff();return false">LOGIN WITH OTHER ACCOUNT</a></p>
+</section>
+
+<section id="slogin" hidden>
+  <h2 style="margin-bottom:4px">ACCOUNT LOGIN</h2>
+  <p style="margin:0 0 14px;font-size:.82rem;color:var(--mu)">For scanner, encoder and verifier accounts.</p>
+  <label>USERNAME</label><input id="su" data-keep style="text-transform:none" autocapitalize="none" autocomplete="username">
+  <label style="margin-top:12px">PASSWORD</label><input id="sp" type="password" style="text-transform:none" autocomplete="current-password">
+  <div id="slerr" class="err" hidden></div>
+  <div class="row"><button onclick="staffLogin()">LOGIN</button></div>
+  <p class="sw">Administrator? <a href="#admin" onclick="toAdmin();return false">ADMIN LOGIN</a></p>
+</section>
+
+<section id="scan" hidden>
+  <div class="lvh"><div id="lvt">OWWA SERBISYO CARAVAN</div><div id="lvc"></div></div>
+  <div class="idle ah"><h2 style="margin:0">QR SCANNER</h2><span style="display:flex;gap:8px;align-items:center"><button class="alt" id="sback" hidden onclick="encBack()" style="padding:8px 14px;font-size:12px">&larr; WORKSPACE</button><button class="lo" onclick="outStaff()" title="Sign out" aria-label="Sign out"><svg class="i"><use href="#i-logout"/></svg></button></span></div>
+  <div id="swho" class="idle" style="font-size:.78rem;color:var(--mu);font-weight:700;margin:4px 0 12px"></div>
+  <div class="seg"><label><input type="radio" name="sm" value="IN" checked><span><svg class="i"><use href="#i-login"/></svg>CHECK IN</span></label><label><input type="radio" name="sm" value="OUT"><span><svg class="i"><use href="#i-logout"/></svg>CHECK OUT</span></label></div>
+  <div class="stats" style="margin-top:12px"><div><b id="t1">0</b>REGISTERED</div><div><b id="t2">0</b>CHECKED IN</div><div><b id="t3">0</b>INSIDE NOW</div></div>
+  <div id="cam" hidden><video id="vid" playsinline muted></video><div class="frame"></div></div>
+  <div class="hint">ALIGN THE QR CODE INSIDE THE FRAME</div>
+  <div class="row" style="margin-top:12px"><button id="scb" onclick="camToggle()"><svg class="i"><use href="#i-camera"/></svg>START SCAN</button><button id="torch" class="alt" onclick="torchToggle()" hidden></button></div>
+  <div id="cerr" class="err" hidden></div>
+  <div class="lman"><label>CAN'T SCAN? TYPE THE PASS ID</label><div class="mr"><input id="mid2" placeholder="OSC-0001-ABC" autocomplete="off" autocapitalize="characters" enterkeyhint="go" onfocus="typing(true)" onblur="setTimeout(()=>typing(false),250)" onkeydown="if(event.key==='Enter')manualScan2()"><button onmousedown="event.preventDefault()" onclick="manualScan2()">SUBMIT</button></div></div>
+  <div id="sres" class="idle"></div>
+  <label class="idle" style="margin-top:18px">CAMERA NOT WORKING? TYPE THE PASS ID</label>
+  <div class="idle" style="display:flex;gap:8px"><input id="mid" placeholder="OSC-0001-ABC" autocomplete="off"><button onclick="manualScan()" style="white-space:nowrap">SUBMIT</button></div>
+  <h3 class="idle" style="color:var(--pd);margin:20px 0 0;font-size:.95rem">RECENT SCANS (THIS DEVICE)</h3><div id="slog" class="idle"></div>
+</section>
+
+<section id="admin" hidden>
+<div class="app">
+  <aside class="sb" id="sb">
+    <div class="sbh"><img id="sblogo" hidden alt=""><div><b id="sbt">OWWA SERBISYO CARAVAN</b><small id="sbr">ADMINISTRATOR</small></div></div>
+    <div class="sbev"><label>EVENT</label><select id="evsel" onchange="evPick()"></select><b id="evnm" hidden></b><div id="evinfo"></div></div>
+    <nav class="sbn">
+      <button id="n_H" class="on" onclick="nav('H')"><svg class="i"><use href="#i-chart"/></svg><span>DASHBOARD</span></button>
+      <button id="n_L" onclick="nav('L')"><svg class="i"><use href="#i-list"/></svg><span>REGISTRANTS</span></button>
+      <button id="n_E" onclick="nav('E')"><svg class="i"><use href="#i-cal"/></svg><span>EVENTS</span></button>
+      <button id="n_U" onclick="nav('U')"><svg class="i"><use href="#i-users"/></svg><span>STAFF</span></button>
+      <button id="n_A" onclick="nav('A')"><svg class="i"><use href="#i-log"/></svg><span>AUDIT LOG</span></button>
+      <button id="n_S" onclick="nav('S')"><svg class="i"><use href="#i-sliders"/></svg><span>SETTINGS</span></button>
+      <button id="n_scan" hidden onclick="navClose();encScan()"><svg class="i"><use href="#i-scan"/></svg><span>SCANNER</span></button>
+    </nav>
+    <div class="sbf"><div id="sbu" class="sbu"></div><button class="sbo" onclick="outAdmin()"><svg class="i"><use href="#i-logout"/></svg><span>SIGN OUT</span></button></div>
+  </aside>
+  <div class="sbd" onclick="navClose()"></div>
+  <div class="mn">
+    <header class="tb"><button class="hb" onclick="navToggle()" aria-label="Menu"><svg class="i"><use href="#i-menu"/></svg></button><div><h2 id="ahT">DASHBOARD</h2><small id="ahS"></small></div></header>
+    <div id="mbar" class="err" hidden style="margin:0 0 12px"><b>MAINTENANCE MODE IS ON.</b> Registration and staff logins are blocked. Turn it off in Settings.</div>
+    <div id="oldbk" class="err" hidden style="margin:0 0 12px"><b>THE BACKEND IS OUTDATED.</b> Paste the new Code.gs into Apps Script and deploy a new version (Events need it).</div>
+    <div id="evnote" class="evn" hidden></div>
+    <div id="tabH">
+    <div id="evhead"></div>
+    <div class="dh"><div><b style="color:var(--pd)">EVENT OVERVIEW</b><small id="dupd"></small></div><div class="row" style="margin:0"><label class="ar"><input type="checkbox" id="dauto" onchange="dauto()"> AUTO-REFRESH (1 MIN)</label><button class="alt" onclick="load()"><svg class="i"><use href="#i-refresh"/></svg>REFRESH</button></div></div>
+    <div id="dk" class="kp"></div>
+    <div id="dcap" class="card" style="margin:14px 0"></div>
+    <div id="dc" class="cg"></div>
+  </div>
+    <div id="tabL" hidden>
+    <div class="fb"><input id="q" placeholder="SEARCH NAME, PASS ID, CONTACT, MUNICIPALITY..."><select id="fst" onchange="fl()"><option value="">ALL STATUS</option><option value="R">REGISTERED ONLY</option><option value="I">CHECKED IN</option><option value="O">CHECKED OUT</option></select><select id="fpr" onchange="fl()"><option value="">ALL PROVINCES</option></select><select id="fct" onchange="fl()"><option value="">ALL CATEGORIES</option><option>LAND-BASED</option><option>SEA-BASED</option></select></div>
+    <div class="row" style="margin-top:12px"><button class="alt" onclick="load()"><svg class="i"><use href="#i-refresh"/></svg>REFRESH</button><button id="bnew" onclick="encStart()"><svg class="i"><use href="#i-plus"/></svg>NEW REGISTRATION</button><button id="bcsv" onclick="csv()"><svg class="i"><use href="#i-download"/></svg>EXPORT CSV (AS FILTERED)</button><button id="bxls" class="alt" onclick="xlsx()"><svg class="i"><use href="#i-download"/></svg>EXPORT EXCEL (AS FILTERED)</button></div>
+    <div id="cnt" class="cn"></div>
+    <div class="tw" style="margin-top:8px"><table id="tb" class="rt"></table></div>
+    <div class="pgr"><button class="alt" onclick="pgo(-1)">&larr; PREV</button><span id="pgi"></span><button class="alt" onclick="pgo(1)">NEXT &rarr;</button></div>
+  </div>
+    <div id="tabE" hidden>
+      <div class="dh"><div><b style="color:var(--pd)">ALL EVENTS</b><small id="evsum"></small></div><div class="row" style="margin:0"><button onclick="evNew()"><svg class="i"><use href="#i-plus"/></svg>CREATE NEW EVENT</button></div></div>
+      <div id="evl" class="evg"></div>
+    </div>
+    <div id="tabU" hidden>
+    <div class="two">
+      <div class="card"><h3>ADD STAFF ACCOUNT</h3><div class="g">
+        <div class="full"><label>FULL NAME</label><input id="nn" autocomplete="off"></div>
+        <div><label>USERNAME</label><input id="nu" data-keep style="text-transform:none" autocapitalize="none" autocomplete="off"></div>
+        <div><label>PASSWORD (MIN. 6 CHARACTERS)</label><input id="np" data-keep style="text-transform:none" autocomplete="off"></div>
+        <div class="full"><label>ROLE</label><select id="nr"><option value="SCANNER">SCANNER STAFF (SCAN QR CODES ONLY)</option><option value="ENCODER">ENCODER (MANAGE REGISTRANTS, SCANNING OPTIONAL)</option><option value="VERIFIER">VERIFIER (VIEW ONLY)</option></select></div>
+        <div class="full"><div class="row" style="margin:0"><button onclick="addUser()"><svg class="i"><use href="#i-user-plus"/></svg>ADD ACCOUNT</button><button class="alt" onclick="window.open(location.pathname+'#scan','_blank')">OPEN STAFF LOGIN<svg class="i" style="margin:0 0 0 .45em"><use href="#i-ext"/></svg></button></div><div id="umsg" class="ok"></div></div>
+      </div></div>
+      <div class="card"><h3>STAFF LOGIN LINK</h3>
+        <div style="font-size:.85rem;line-height:1.7;color:var(--mu)">Give each staff member their own account and this link. <b>Scanner</b> accounts sign in and scan the QR code on the Access Pass (check in or check out). <b>Encoder</b> accounts manage the registrants, and <b>Verifier</b> accounts can only view them.<div id="surl" style="margin-top:8px;padding:10px;background:#f5f8ff;border-radius:10px;font-family:Consolas,monospace;font-size:.78rem;word-break:break-all;color:var(--tx)"></div></div>
+      </div>
+    </div>
+    <h3 style="color:var(--pd)">STAFF ACCOUNTS</h3>
+    <div class="tw"><table id="ut" class="rt"></table></div>
+    <h3 style="color:var(--pd);margin-top:20px">RECENT SCANS (LAST 300)</h3>
+    <div class="row" style="margin:0 0 10px"><button class="alt" onclick="loadLog()"><svg class="i"><use href="#i-refresh"/></svg>REFRESH LOG</button></div>
+    <div class="tw"><table id="lt" class="rt"></table></div>
+  </div>
+    <div id="tabA" hidden>
+    <p style="font-size:.82rem;color:var(--mu);margin-top:0">A record of who did what and when: edits (with the old and new values), deletions, check-ins, logins, staff-account changes, settings and restores. Entries cannot be changed from this page.</p>
+    <div class="fb"><input id="aq" placeholder="SEARCH USER, ACTION, PASS ID, DETAILS..." oninput="aRender()"><select id="ausr" onchange="aRender()"><option value="">ALL USERS</option></select><select id="aact" onchange="aRender()"><option value="">ALL ACTIONS</option></select><span></span></div>
+    <div class="row" style="margin-top:12px"><button class="alt" onclick="loadAudit()"><svg class="i"><use href="#i-refresh"/></svg>REFRESH</button><button onclick="aCsv()"><svg class="i"><use href="#i-download"/></svg>EXPORT CSV</button></div>
+    <div id="acnt" class="cn"></div>
+    <div class="tw" style="margin-top:8px"><table id="at" class="rt"></table></div>
+  </div>
+    <div id="tabS" hidden>
+      <div class="stabs"><button id="st_gen" class="on" onclick="stab(&#39;gen&#39;)">GENERAL</button><button id="st_brand" onclick="stab(&#39;brand&#39;)">BRANDING &amp; PASS</button><button id="st_reg" onclick="stab(&#39;reg&#39;)">REGISTRATION</button><button id="st_sec" onclick="stab(&#39;sec&#39;)">SECURITY &amp; ACCESS</button><button id="st_bak" onclick="stab(&#39;bak&#39;)">BACKUP &amp; RESTORE</button><button id="st_mnt" onclick="stab(&#39;mnt&#39;)">MAINTENANCE</button></div>
+      <div class="sp" id="sp_gen"><div class="two">
+<div class="card"><h3>LOOK &amp; FEEL</h3><div class="g">
+        <div><label>THEME COLOR</label><input type="color" data-k="colP"></div>
+        <div><label>ACCENT COLOR</label><input type="color" data-k="colA"></div>
+        <div class="full"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-k="anim"> ENABLE ANIMATIONS</label></div>
+        <div class="full"><label>FOOTER TEXT (BLANK = HIDDEN)</label><input data-k="siteFooter" data-keep style="text-transform:none" placeholder="This system is developed by OWWA RWO III"></div>
+        <div class="full"><label>CUSTOM DATA PRIVACY NOTICE (BLANK = DEFAULT TEXT)</label><textarea data-k="consentText" rows="6"></textarea></div>
+      </div></div>
+<div class="card"><h3>ANNOUNCEMENT BANNER</h3><div class="g"><div class="full"><label>MESSAGE SHOWN AT THE TOP OF THE REGISTRATION PAGES (BLANK = HIDDEN)</label><textarea data-k="notice" placeholder="E.G. PLEASE BRING A VALID ID AND YOUR ACCESS PASS ON EVENT DAY."></textarea></div></div></div>
+    </div></div>
+      <div class="sp" id="sp_brand" hidden><div class="two">
+<div class="card"><h3>AGENCY BRANDING</h3><div class="g">
+        <div class="full"><label>LOGO (PNG WITH TRANSPARENT BACKGROUND WORKS BEST)</label><div class="row" style="margin:0"><button onclick="pick('logo',400)">UPLOAD LOGO</button><button class="alt" onclick="clr('logo')">REMOVE</button></div></div>
+        <div class="full"><label>AGENCY NAME</label><input data-k="agencyName"></div>
+      </div></div>
+<div class="card"><h3>WEBSITE BANNER</h3>
+        <div class="g">
+          <div class="full"><label>BANNER IMAGE (RECOMMENDED 1400 &times; 400)</label><div class="row" style="margin:0"><button onclick="pick('siteBanner',1400)">UPLOAD IMAGE</button><button class="alt" onclick="clr('siteBanner')">REMOVE</button></div></div>
+          <div><label>TITLE</label><input data-k="siteTitle"></div>
+          <div><label>SUBTITLE</label><input data-k="siteSub"></div>
+          <div class="full"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-k="siteText"> SHOW TITLE TEXT ON TOP OF THE BANNER IMAGE</label></div>
+        </div>
+      </div>
+<div class="card"><h3>ACCESS PASS DESIGN</h3>
+        <div class="g">
+          <div class="full"><label>PASS HEADER IMAGE (OPTIONAL)</label><div class="row" style="margin:0"><button onclick="pick('passBanner',900)">UPLOAD IMAGE</button><button class="alt" onclick="clr('passBanner')">REMOVE</button></div></div>
+          <div><label>PASS TITLE</label><input data-k="passTitle"></div>
+          <div><label>STRIP TEXT</label><input data-k="passSub"></div>
+          <div><label>COLOR 1</label><input type="color" data-k="color1"></div>
+          <div><label>COLOR 2</label><input type="color" data-k="color2"></div>
+          <div class="full"><p style="font-size:.78rem;color:var(--mu);margin:0">The event name, date and venue printed on the pass come from the event (see Events).</p></div>
+          <div class="full"><label>FOOTER NOTE</label><input data-k="footer"></div>
+          <div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-k="showQR"> SHOW QR CODE</label></div>
+          <div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-k="showLoc"> SHOW ADDRESS</label></div>
+          <div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-k="showAgency"> SHOW AGENCY &amp; LOGO</label></div>
+        </div>
+      </div>
+    </div>
+        <h3 style="color:var(--pd)" class="c">LIVE PASS PREVIEW</h3><div id="pv"></div></div>
+      <div class="sp" id="sp_reg" hidden><div class="two">
+<div class="card"><h3>REGISTRATION OPTIONS</h3><div class="g">
+        <div class="full"><p style="font-size:.8rem;color:var(--mu);margin:0">Whether registration is open, the closing date, the maximum number of registrants and the closed message are set <b>for each event</b> &mdash; see <a href="#" onclick="tab('E');return false" style="color:var(--p);font-weight:700">Events</a>.</p></div>
+        <div class="full"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-k="emailPass"> AUTOMATICALLY EMAIL THE ACCESS PASS (IMAGE ATTACHED) AFTER REGISTRATION</label></div>
+        <div class="full"><label>ACCESS PASS DOWNLOAD AFTER REGISTRATION</label><select data-k="passDl"><option value="ask">ASK: "WOULD YOU LIKE TO DOWNLOAD YOUR ACCESS PASS?" (YES / NO)</option><option value="auto">DOWNLOAD AUTOMATICALLY (PHONES ASK INSTEAD)</option><option value="off">DO NOTHING (DOWNLOAD BUTTON ONLY)</option></select></div>
+        <div class="full" id="bst" style="font-size:.8rem;font-weight:700"></div>
+      </div></div>
+    </div></div>
+      <div class="sp" id="sp_sec" hidden><div class="two">
+<div class="card"><h3>ADMIN SECURITY</h3><div class="g">
+        <div class="full"><label>AUTO-LOGOUT AFTER INACTIVITY</label><select data-k="idleMin"><option value="15">15 MINUTES</option><option value="30">30 MINUTES</option><option value="60">1 HOUR</option><option value="0">NEVER</option></select></div>
+        <div><label>NEW PASSWORD (MIN. 8)</label><input id="npw" type="password" data-keep style="text-transform:none" autocomplete="new-password"></div>
+        <div><label>CONFIRM NEW PASSWORD</label><input id="npw2" type="password" data-keep style="text-transform:none" autocomplete="new-password"></div>
+        <div class="full"><button onclick="chPw()">CHANGE ADMIN PASSWORD</button><div id="pwmsg" style="font-weight:700;font-size:.82rem;margin-top:8px"></div></div>
+      </div></div>
+<div class="card"><h3>STAFF PERMISSIONS</h3><div class="g">
+        <div class="full"><label style="display:flex;gap:8px;align-items:flex-start;line-height:1.5"><input type="checkbox" data-k="verExport"><span>ALLOW VERIFIERS TO DOWNLOAD THE REGISTRANT TABLE (EXCEL / CSV)</span></label></div>
+        <div class="full"><p style="font-size:.78rem;color:var(--mu);margin:0">When off, the download buttons are hidden for Verifier accounts. Click <b>Save changes</b> to apply. Every download by any account is recorded in the Audit Log.</p></div>
+      </div></div>
+    </div></div>
+      <div class="sp" id="sp_bak" hidden><div class="two">
+<div class="card"><h3>BACKUP &amp; RESTORE</h3>
+        <p style="font-size:.8rem;color:var(--mu);margin:0 0 12px">Backup and restore apply to the event you are viewing: <b id="bkev"></b></p>
+        <label>BACKUP</label>
+        <div class="row" style="margin:0 0 16px"><button onclick="csv(1)"><svg class="i"><use href="#i-download"/></svg>CSV</button><button class="alt" onclick="xlsx(1)"><svg class="i"><use href="#i-download"/></svg>EXCEL</button><button class="alt" onclick="bak()"><svg class="i"><use href="#i-download"/></svg>JSON</button><button class="alt" onclick="bkDrive()">GOOGLE DRIVE</button></div>
+        <label>RESTORE</label>
+        <div class="row" style="margin:0"><button class="alt" onclick="$('#rf').click()"><svg class="i"><use href="#i-upload"/></svg>RESTORE FROM FILE</button></div>
+        <p style="font-size:.78rem;color:var(--mu);margin:10px 0 0">Restore accepts the CSV or JSON file downloaded from this page. Back up before and after the event.</p></div>
+    </div></div>
+      <div class="sp" id="sp_mnt" hidden><div class="two">
+<div class="card"><h3>MAINTENANCE MODE</h3><div class="g">
+        <div class="full" id="mstat" style="font-weight:800;font-size:.85rem"></div>
+        <div class="full"><label>MESSAGE SHOWN TO USERS</label><textarea id="mmsg" placeholder="THE SYSTEM IS UNDER MAINTENANCE. PLEASE TRY AGAIN LATER."></textarea></div>
+        <div class="full"><p style="font-size:.78rem;color:var(--mu);margin:0">While ON, registration and all staff logins (scanner, encoder, verifier) are blocked, and signed-in staff are logged out. Admins can still sign in.</p></div>
+        <div class="full"><button id="mbtn" class="red" onclick="setMaint()">TURN ON MAINTENANCE MODE</button></div>
+      </div></div>
+    </div></div>
+    </div>
+    <div id="sv" hidden><div class="row"><button class="grn" onclick="saveCfg()"><svg class="i"><use href="#i-save"/></svg>SAVE CHANGES</button></div><div id="dmsg" class="ok c"></div></div>
+  </div>
+</div>
+</section>
+</main>
+<footer id="ft">This system is developed by OWWA RWO III</footer>
+
+<div id="sk" hidden><div><div class="spin"></div><h2>QR CODE DETECTED</h2><p>Verifying pass <b id="skid"></b><br><span id="skm"></span><br>Please wait...</p></div></div>
+<div id="ld" hidden><div><div class="spin"></div><h2 id="ldt">SUBMITTING YOUR REGISTRATION</h2><p id="ldm">Please wait and do not close or refresh this page.</p></div></div>
+
+<div id="dq" hidden><div><div class="ic"><svg class="i"><use href="#i-download"/></svg></div><h2>DOWNLOAD YOUR ACCESS PASS?</h2><p>Would you like to download your Access Pass now?</p><p style="font-size:.8rem;color:var(--mu)">You will need it at the venue. You can also download it later using the button on this page.</p><div class="row"><button class="grn" onclick="dlYes()">YES</button><button class="alt" onclick="$('#dq').hidden=true">NO</button></div></div></div>
+
+<div id="rm" hidden onclick="if(event.target===this)closeModal()"><div id="rmc"></div></div>
+
+<div id="evm" hidden><div>
+  <h2 id="evmt">CREATE NEW EVENT</h2><input type="hidden" id="evid">
+  <div class="g">
+    <div class="full"><label>EVENT NAME <i>*</i></label><input id="evn" maxlength="80" autocomplete="off"></div>
+    <div class="full"><label>VENUE <i>*</i></label><input id="evv" maxlength="120" autocomplete="off"></div>
+    <div><label>EVENT DATE <i>*</i></label><input id="evd" type="date"></div>
+    <div><label>EVENT TIME</label><input id="evt" type="time"></div>
+    <div><label>MAX REGISTRANTS <i>*</i></label><input id="evx" type="number" min="0" inputmode="numeric" placeholder="0 = NO LIMIT"></div>
+    <div><label>REGISTRATION OPEN? (Y/N) <i>*</i></label><select id="evo"><option value="YES">YES</option><option value="NO">NO</option></select></div>
+    <div class="full"><label>REGISTRATION CLOSING DATE (OPTIONAL)</label><input id="evdl" type="date"></div>
+    <div class="full"><label>MESSAGE SHOWN WHEN REGISTRATION IS CLOSED (OPTIONAL)</label><textarea id="evcm" maxlength="200"></textarea></div>
+    <div class="full"><label>DESCRIPTION / NOTES (OPTIONAL)</label><textarea id="evde" maxlength="500"></textarea></div>
+    <div class="full" id="evar"><label style="display:flex;gap:8px;align-items:flex-start;line-height:1.5"><input type="checkbox" id="eva"><span>MAKE THIS THE ACTIVE EVENT NOW (PUBLIC REGISTRATION AND STAFF SCANNING SWITCH TO IT)</span></label></div>
+  </div>
+  <div id="everr" class="err" hidden></div>
+  <div class="row"><button class="alt" onclick="$('#evm').hidden=true">CANCEL</button><button id="evsave" onclick="evSave()">CREATE EVENT</button></div>
+</div></div>
+<div id="cf" hidden><div><div class="ic" id="cfi"></div><h2 id="cft"></h2><p id="cfm"></p><div class="row"><button class="alt" id="cfn">CANCEL</button><button id="cfy">OK</button></div></div></div>
+<div id="cx" hidden><div><div class="ic am"><svg class="i"><use href="#i-alert"/></svg></div><h2>CONFIRM EXIT?</h2><p>Have you saved your Access Pass or taken a screenshot of it?</p><p style="font-size:.8rem;color:var(--mu)">You will need it at the venue, and it cannot be shown again after you leave this page.</p><div class="row"><button class="grn" onclick="newReg()">YES</button><button class="alt" onclick="$('#cx').hidden=true">NO</button></div></div></div>
+
+<div id="um" hidden><div><h2>EDIT STAFF ACCOUNT</h2><div class="g">
+  <div class="full"><label>USERNAME</label><input id="eu" data-keep disabled style="text-transform:none"></div>
+  <div class="full"><label>FULL NAME</label><input id="en"></div>
+  <div><label>NEW PASSWORD (BLANK = KEEP)</label><input id="ep" data-keep style="text-transform:none" autocomplete="off"></div>
+  <div><label>STATUS</label><select id="ea"><option value="YES">ACTIVE</option><option value="NO">DISABLED</option></select></div>
+  <div class="full"><label>ROLE</label><select id="er"><option value="SCANNER">SCANNER STAFF</option><option value="ENCODER">ENCODER</option><option value="VERIFIER">VERIFIER (VIEW ONLY)</option></select></div>
+</div><div class="row"><button onclick="saveUser()">SAVE</button><button class="alt" onclick="$('#um').hidden=true">CANCEL</button></div></div></div>
+
+<div id="modal" hidden><div><h2>EDIT RECORD</h2><div class="g" id="mf"></div><div class="row"><button onclick="saveEdit()">SAVE</button><button class="alt" onclick="$('#modal').hidden=true">CANCEL</button></div></div></div>
+<input type="file" id="fi" accept="image/*" hidden>
+<input type="file" id="rf" accept=".json,.csv,application/json,text/csv" hidden>
+<div id="dm" hidden><div><div class="ic"><svg class="i"><use href="#i-eye"/></svg></div><h2 id="dmn"></h2><p id="dmi" style="font-weight:700;margin:0 0 4px"></p><div id="dmb"></div><div class="row"><button class="alt" onclick="$('#dm').hidden=true">CLOSE</button><button id="dme" onclick="dmEdit()">EDIT</button></div></div></div>
+<div id="rs" hidden><div><div class="ic am"><svg class="i"><use href="#i-alert"/></svg></div><h2>RESTORE FROM BACKUP</h2><p id="rsi" style="font-weight:700"></p>
+  <div class="seg" style="margin:14px 0 8px"><label><input type="radio" name="rsm" value="merge" checked onchange="rsd()"><span>ADD MISSING ONLY</span></label><label><input type="radio" name="rsm" value="replace" onchange="rsd()"><span>REPLACE ALL</span></label></div>
+  <p id="rsd"></p>
+  <div class="row"><button class="alt" onclick="$('#rs').hidden=true">CANCEL</button><button id="rsy" onclick="doRestore()">RESTORE</button></div></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';document.head.appendChild(s)"></script>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbwxIKGNlCelLpJnQfG9W3gPsl2qv_jFwLz6TyfJPl2T6KxpPfTrWqI63M5Tq7dZ8b4M/exec';
+const PSGC = 'https://psgc.gitlab.io/api/';
+const COUNTRIES = 'Afghanistan,Albania,Algeria,Angola,Argentina,Australia,Austria,Bahrain,Bangladesh,Belgium,Brazil,Brunei,Bulgaria,Cambodia,Canada,Chile,China,Colombia,Croatia,Cyprus,Czech Republic,Denmark,Egypt,Ethiopia,Fiji,Finland,France,Germany,Ghana,Greece,Guam,Hong Kong,Hungary,India,Indonesia,Iran,Iraq,Ireland,Israel,Italy,Japan,Jordan,Kazakhstan,Kenya,Kuwait,Laos,Lebanon,Libya,Macau,Malaysia,Maldives,Malta,Mexico,Morocco,Myanmar,Nepal,Netherlands,New Zealand,Nigeria,Northern Mariana Islands,Norway,Oman,Pakistan,Palau,Panama,Papua New Guinea,Peru,Poland,Portugal,Qatar,Romania,Russia,Saipan,Saudi Arabia,Singapore,Slovakia,South Africa,South Korea,Spain,Sri Lanka,Sudan,Sweden,Switzerland,Syria,Taiwan,Thailand,Turkey,Ukraine,United Arab Emirates,United Kingdom,United States,Vietnam,Yemen,Other / Vessel (International Waters)'.split(',');
+const DEF = { verExport: true, notice: '', idleMin: '30', siteFooter: 'This system is developed by OWWA RWO III', siteTitle: 'OWWA SERBISYO CARAVAN', siteSub: 'ONLINE REGISTRATION', siteText: true, siteBanner: '', passTitle: 'OWWA SERBISYO CARAVAN', passSub: 'ACCESS PASS', eventDate: 'EVENT DATE: TO BE ANNOUNCED', venue: 'VENUE: TO BE ANNOUNCED', footer: 'PRESENT THIS PASS AT THE VENUE', color1: '#1e3a8a', color2: '#2563eb', passBanner: '', showQR: true, showLoc: true, showAgency: true, logo: '', agencyName: 'OVERSEAS WORKERS WELFARE ADMINISTRATION', colP: '#1d4ed8', colA: '#f5b700', regOpen: true, emailPass: true, passDl: 'ask', deadline: '', maxReg: '', closedMsg: 'REGISTRATION IS NOW CLOSED. THANK YOU FOR YOUR INTEREST.', consentText: '', anim: true };
+
+const $ = s => document.querySelector(s), U = v => (v == null ? '' : String(v)).trim().toUpperCase();
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const IAB = /FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger|; wv\)/i.test(navigator.userAgent), ANDROID = /Android/i.test(navigator.userAgent);
+let EV = null, EVV = null, EVS = [], EVA = '', CUREV = '', PERM = { verExport: false }, ENCMODE = false, MAINT = { on: false, msg: '' }, ROLE = '', SSTATS = null, AL = [], LASTP = null, BZ = 0, BT = 0, UL = [], FR = [], PG = 0, PER = 25, CUR = '', DAU = 0, IDLE = 0, VER = 0, COUNT = 0, CFG = { ...DEF }, PW = '', DATA = [], HEAD = [], EDIT = null, PK = '', PWID = 0;
+const STEP = { consent: 1, form: 2, done: 3 };
+// ---- built-in browsers (Messenger / Facebook): offer a way out + get a pass back later
+function openExt() {
+  const u = location.href.split('#')[0].replace(/^https?:\/\//, '');
+  location.href = 'intent://' + u + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(location.href.split('#')[0]) + ';end';
 }
-function activeEvent_() { ensureEvents_(); return getEvent_(props_().getProperty('ACTIVE_EVENT')) || evAll_()[0]; }
-function evPub_(e) {
-  const s = SpreadsheetApp.getActive().getSheetByName(e.sheet);
-  return { id: e.id, name: e.name, venue: e.venue, date: e.date, time: e.time, max: e.max, open: e.open, deadline: e.deadline, closedMsg: e.closedMsg, desc: e.desc, archived: e.archived, sheet: e.sheet, createdAt: e.createdAt, count: s ? Math.max(0, s.getLastRow() - 1) : 0 };
+function copyLink() {
+  const u = location.href.split('#')[0], ok = () => { $('#iabc').textContent = 'LINK COPIED!'; setTimeout(() => $('#iabc').textContent = 'COPY LINK', 2500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(ok, () => prompt('COPY THIS LINK:', u));
+  else { const t = document.createElement('textarea'); t.value = u; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); ok(); } catch (e) { prompt('COPY THIS LINK:', u); } t.remove(); }
 }
-function ctxFor_(id) { const e = id ? getEvent_(id) : null; return e ? { id: e.id, sheet: e.sheet, name: e.name } : null; }
-function uniqueSheet_(name) {   // the event's sheet is named after the event (sheet names: max 100 chars, unique, no [ ] * ? : / \)
-  const clean = String(name).replace(/[\[\]\*\?:\/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 85) || 'EVENT', ss = SpreadsheetApp.getActive();
-  const taken = n => ss.getSheetByName(n) || ['events', 'users', 'scanlog', 'auditlog'].includes(n.toLowerCase());
-  let n = clean, i = 2; while (taken(n)) n = clean + ' (' + (i++) + ')';
-  return n;
-}
-function eventSave_(d, actor, id) {
-  const old = id ? getEvent_(id) : null; if (id && !old) return { ok: false, error: 'EVENT NOT FOUND.' };
-  const name = String(d.name || '').trim().toUpperCase().slice(0, 80), venue = String(d.venue || '').trim().toUpperCase().slice(0, 120);
-  const date = String(d.date || '').trim(), time = String(d.time || '').trim(), dl = String(d.deadline || '').trim();
-  const mx = String(d.max == null ? '' : d.max).trim(), maxN = mx === '' ? NaN : parseInt(mx, 10), open = /^(NO|N|FALSE)$/i.test(String(d.open)) ? 'NO' : 'YES';
-  if (!name) return { ok: false, error: 'EVENT NAME IS REQUIRED.' };
-  if (!venue) return { ok: false, error: 'VENUE IS REQUIRED.' };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'EVENT DATE IS REQUIRED.' };
-  if (isNaN(maxN) || maxN < 0) return { ok: false, error: 'MAX REGISTRANTS IS REQUIRED (USE 0 FOR NO LIMIT).' };
-  if (time && !/^\d{2}:\d{2}$/.test(time)) return { ok: false, error: 'INVALID EVENT TIME.' };
-  if (dl && !/^\d{4}-\d{2}-\d{2}$/.test(dl)) return { ok: false, error: 'INVALID CLOSING DATE.' };
-  const lock = LockService.getScriptLock();
-  try { lock.waitLock(30000); } catch (e) { return { ok: false, error: 'THE SYSTEM IS BUSY. PLEASE TRY AGAIN.' }; }
+if (IAB) { $('#iab').hidden = false; $('#iabo').hidden = !ANDROID; $('#iabh').textContent = ANDROID ? 'IF THE BUTTON DOES NOT WORK: TAP THE \u22EE OR \u22EF MENU AND CHOOSE "OPEN IN BROWSER".' : 'TAP THE \u22EF OR SHARE ICON AND CHOOSE "OPEN IN SAFARI" (OR "OPEN IN BROWSER").'; }
+async function findPass() {
+  const e = $('#gerr'), b = $('#gbtn'); e.hidden = true;
+  const id = $('#gid').value.trim().toUpperCase(), birth = $('#gbd').value;
+  if (!id || !birth) { e.textContent = 'PLEASE ENTER YOUR PASS ID AND BIRTHDATE.'; e.hidden = false; return; }
+  b.disabled = true; b.textContent = 'SEARCHING...';
   try {
-    if (evAll_().some(x => x.name === name && x.id !== id)) return { ok: false, error: 'AN EVENT WITH THIS NAME ALREADY EXISTS.' };
-    const closedMsg = String(d.closedMsg || '').trim().slice(0, 200), desc = String(d.desc || '').trim().slice(0, 500), es = evSheet_();
-    if (!old) {   // CREATE: new event + its own registration sheet, named after the event
-      const sheet = uniqueSheet_(name), nid = 'EV' + Utilities.getUuid().replace(/-/g, '').slice(0, 6).toUpperCase();
-      sh_(sheet);
-      es.appendRow([nid, name, venue, date, time, maxN, open, dl, closedMsg, desc, sheet, '', now_(), actor.user]);
-      const ne = getEvent_(nid); if (d.makeActive) setActive_(ne);
-      audit_(actor, 'EVENT CREATED', nid, name + ' | ' + date + ' | ' + venue + ' | MAX ' + maxN + ' | SHEET ' + sheet + (d.makeActive ? ' | SET ACTIVE' : ''));
-      return { ok: true, event: evPub_(ne), active: props_().getProperty('ACTIVE_EVENT') };
-    }
-    let sheet = old.sheet;   // UPDATE (a new name renames the sheet too)
-    if (name !== old.name) { const sh = SpreadsheetApp.getActive().getSheetByName(old.sheet); if (sh) { sheet = uniqueSheet_(name); sh.setName(sheet); } }
-    es.getRange(old.row, 1, 1, 11).setValues([[old.id, name, venue, date, time, maxN, open, dl, closedMsg, desc, sheet]]);
-    const ne = getEvent_(old.id); if (props_().getProperty('ACTIVE_EVENT') === old.id) setActive_(ne);
-    const ch = [], cmp = (l, a, b) => { if (String(a) !== String(b)) ch.push(l + ': ' + (a === '' ? '(BLANK)' : a) + ' -> ' + (b === '' ? '(BLANK)' : b)); };
-    cmp('NAME', old.name, name); cmp('VENUE', old.venue, venue); cmp('DATE', old.date, date); cmp('TIME', old.time, time); cmp('MAX', old.max, maxN); cmp('OPEN', old.open ? 'YES' : 'NO', open); cmp('CLOSING DATE', old.deadline, dl);
-    if (ch.length || closedMsg !== old.closedMsg || desc !== old.desc) audit_(actor, 'EVENT UPDATED', old.id, (ch.join('; ') || 'MESSAGE / DESCRIPTION CHANGED'));
-    return { ok: true, event: evPub_(ne), active: props_().getProperty('ACTIVE_EVENT') };
-  } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+    const r = await api({ action: 'getPass', id, birth });
+    if (r.ok) { pass(r.id, r.name, r.loc, false); COUNT--; } else { e.textContent = r.error || 'NOT FOUND.'; e.hidden = false; }
+  } catch (x) { e.textContent = 'NETWORK ERROR. PLEASE TRY AGAIN.'; e.hidden = false; }
+  b.disabled = false; b.textContent = 'FIND MY ACCESS PASS';
 }
-
-const MAINT_MSG = 'THE SYSTEM IS UNDER MAINTENANCE. PLEASE TRY AGAIN LATER.';
-function maint_() { try { const v = PropertiesService.getScriptProperties().getProperty('MAINT'); return v ? JSON.parse(v) : { on: false, msg: '' }; } catch (e) { return { on: false, msg: '' }; } }
-function doGet() {
-  ensureEvents_(); CTX = activeCtx_();
-  const ev = evPub_(activeEvent_());
-  // event = the ACTIVE event (what the public registers for); count lets the website show "closed" once MAX REGISTRANTS is reached
-  return out_({ ok: true, ver: VER, config: getCfg_(), event: ev, count: ev.count, maint: maint_() });
+function show(id) {
+  CUR = id; if (id !== 'form' && id !== 'done' && ENCMODE) { ENCMODE = false; document.body.classList.remove('enc'); } $('#ntc').hidden = !(CFG.notice && STEP[id]);
+  document.querySelectorAll('section').forEach(s => s.hidden = s.id !== id);
+  $('#main').className = id === 'admin' ? 'wide' : '';
+  const n = STEP[id]; $('#steps').hidden = !n; [...$('#steps').children].forEach((s, i) => s.classList.toggle('on', i + 1 === n)); scrollTo(0, 0); guard(); document.body.classList.toggle('adm', id === 'admin'); if (id !== 'admin') navClose();
 }
-
-function doPost(e) {
+// Apps Script sometimes answers with an HTML error page instead of JSON (busy / redeploying / wrong URL).
+// Read-only actions retry once automatically; otherwise the real message is shown so the problem can be identified.
+const READONLY = ['login', 'list', 'slogin', 'sinfo', 'users', 'scanlog', 'emailPass'];
+const LBL = {
+  setConfig: ['SAVING CHANGES', 'Publishing your settings. Please wait...'],
+  list: ['LOADING DATA', 'Fetching the registrations...'],
+  update: ['SAVING CHANGES', 'Updating the registration...'],
+  delete: ['DELETING RECORD', 'Please wait...'],
+  checkin: ['UPDATING STATUS', 'Please wait...'],
+  users: ['LOADING STAFF ACCOUNTS', 'Please wait...'],
+  userAdd: ['CREATING ACCOUNT', 'Please wait...'],
+  userUpdate: ['SAVING ACCOUNT', 'Please wait...'],
+  userDelete: ['DELETING ACCOUNT', 'Please wait...'],
+  scanlog: ['LOADING SCAN LOG', 'Please wait...'],
+  restore: ['RESTORING DATA', 'This may take a moment. Please do not close this page...'],
+  backupNow: ['BACKING UP TO GOOGLE DRIVE', 'Creating a copy of your spreadsheet...'],
+  audit: ['LOADING AUDIT LOG', 'Please wait...'],
+  events: ['LOADING EVENTS', 'Please wait...'],
+  eventCreate: ['CREATING EVENT', 'Creating the event and its registration sheet...'],
+  eventUpdate: ['SAVING EVENT', 'Please wait...'],
+  eventActive: ['SWITCHING THE ACTIVE EVENT', 'Please wait...'],
+  eventArchive: ['UPDATING EVENT', 'Please wait...'],
+  setMaint: ['UPDATING MAINTENANCE MODE', 'Please wait...'],
+  getPass: ['FINDING YOUR ACCESS PASS', 'Searching the registration list...']
+};
+const api = async (o, retry = true, quiet = false) => {
+  let t = '', tm = 0;
+  if ((ROLE === 'ENCODER' || ROLE === 'VERIFIER') && ST && ST.token && !o.token) o.token = ST.token;   // encoders sign in as staff: their token authorises the registrant actions
+  if (ROLE === 'ADMIN' && CUREV && o.ev === undefined && o.action !== 'events' && !/^event/.test(o.action)) o.ev = CUREV;   // the admin works on the event chosen in the sidebar
+  const L = retry && !quiet && LBL[o.action]; if (L) busy(true, L[0], L[1]);
   try {
-    const d = JSON.parse(e.postData.contents);
-    ensureEvents_(); CTX = activeCtx_();   // default: the ACTIVE event
-    const M = maint_();
-    if (M.on && d.action !== 'login' && d.action !== 'slogout') {          // MAINTENANCE MODE: only the admin password gets through
-      const apw = PropertiesService.getScriptProperties().getProperty('ADMIN_PASSWORD');
-      if (!(apw && d.pw === apw)) return out_({ ok: false, maintenance: true, error: M.msg || MAINT_MSG });
-    }
-    if (d.action === 'register') return out_(register_(d.data || {}));
-    if (d.action === 'emailPass') return out_(emailPass_(d));
-    if (d.action === 'getPass') return out_(getPass_(d));
-    // ---- scanner staff actions (own login, no admin password)
-    if (d.action === 'slogin') return out_(slogin_(d));
-    if (d.action === 'slogout') { if (d.token) CacheService.getScriptCache().remove('st_' + d.token); return out_({ ok: true }); }
-    if (d.action === 'sinfo' || d.action === 'scan') {
-      const u = staffAuth_(d);
-      if (!u) return out_({ ok: false, expired: true, error: 'SESSION EXPIRED. PLEASE LOGIN AGAIN.' });
-      if (d.action === 'scan' && u.role === 'VERIFIER') return out_({ ok: false, error: 'YOUR ACCOUNT IS VIEW-ONLY AND CANNOT SCAN.' });
-      return out_(d.action === 'scan' ? scan_(d, u) : { ok: true, role: u.role, stats: stats_(sh_().getDataRange().getValues()) });
-    }
-    const pw = PropertiesService.getScriptProperties().getProperty('ADMIN_PASSWORD');
-    let actor = null;
-    if (pw && d.pw === pw) actor = { user: 'ADMIN', role: 'ADMIN' };
-    else if (d.token && ENC[d.action]) {            // ENCODER: may only work on the registrant list
-      const eu = staffAuth_(d);
-      if (!eu) return out_({ ok: false, expired: true, error: 'SESSION EXPIRED. PLEASE LOGIN AGAIN.' });
-      if (!(ALLOW[eu.role] && ALLOW[eu.role][d.action])) return out_({ ok: false, error: 'YOU DO NOT HAVE PERMISSION FOR THIS ACTION.' });
-      actor = { user: eu.username, role: eu.role };
-    }
-    if (!actor) return out_({ ok: false, error: 'WRONG PASSWORD' });
-    if (actor.role === 'ADMIN' && d.ev) { const cx = ctxFor_(d.ev); if (cx) CTX = cx; }   // the admin may work on any event; everyone else always uses the ACTIVE event
-    const s = sh_();
-    if (d.action === 'login') { if (!d.restore) audit_(actor, 'LOGIN', '', ''); return out_({ ok: true }); }
-    if (d.action === 'events') { const all = evAll_(); return out_({ ok: true, active: props_().getProperty('ACTIVE_EVENT'), events: all.map(evPub_) }); }
-    if (d.action === 'eventCreate') return out_(eventSave_(d, actor, null));
-    if (d.action === 'eventUpdate') return out_(eventSave_(d, actor, d.id));
-    if (d.action === 'eventActive') {
-      const e = getEvent_(d.id); if (!e) return out_({ ok: false, error: 'EVENT NOT FOUND.' });
-      if (e.archived) return out_({ ok: false, error: 'AN ARCHIVED EVENT CANNOT BE ACTIVE. RESTORE IT FIRST.' });
-      setActive_(e); audit_(actor, 'ACTIVE EVENT CHANGED', e.id, e.name);
-      return out_({ ok: true, active: e.id });
-    }
-    if (d.action === 'eventArchive') {
-      const e = getEvent_(d.id); if (!e) return out_({ ok: false, error: 'EVENT NOT FOUND.' });
-      if (d.archive && props_().getProperty('ACTIVE_EVENT') === e.id) return out_({ ok: false, error: 'THIS IS THE ACTIVE EVENT. MAKE ANOTHER EVENT ACTIVE FIRST.' });
-      evSheet_().getRange(e.row, 12).setValue(d.archive ? 'YES' : ''); audit_(actor, d.archive ? 'EVENT ARCHIVED' : 'EVENT RESTORED', e.id, e.name);
-      return out_({ ok: true });
-    }
-    if (d.action === 'logexp') {   // every export of registrant data is recorded (who, what format, how many records)
-      if (actor.role === 'VERIFIER' && getCfg_().verExport === false) return out_({ ok: false, error: 'DOWNLOADS ARE NOT ALLOWED FOR VERIFIER ACCOUNTS.' });
-      audit_(actor, 'DATA EXPORTED', '', String(d.fmt || '').slice(0, 12) + ' | ' + (Number(d.n) || 0) + ' RECORDS' + (d.note ? ' | ' + String(d.note).slice(0, 200) : ''));
-      return out_({ ok: true });
-    }
-    if (d.action === 'encode') {   // MANUAL ENCODING by an encoder or the admin (logged in the audit trail)
-      const dt = d.data || {}, rr = register_(dt, actor);
-      if (rr.ok) audit_(actor, 'RECORD ENCODED', rr.id, [String(dt.last || '').toUpperCase(), String(dt.first || '').toUpperCase()].join(', '));
-      return out_(rr);
-    }
-    if (d.action === 'changePw') {
-      const np = String(d.newPw || '');
-      if (np.length < 8) return out_({ ok: false, error: 'NEW PASSWORD MUST BE AT LEAST 8 CHARACTERS.' });
-      PropertiesService.getScriptProperties().setProperty('ADMIN_PASSWORD', np);
-      audit_(actor, 'PASSWORD CHANGED', '', '');
-      return out_({ ok: true });
-    }
-    if (d.action === 'setMaint') {
-      const m = { on: !!d.on, msg: String(d.msg || '').slice(0, 300) };
-      PropertiesService.getScriptProperties().setProperty('MAINT', JSON.stringify(m));
-      audit_(actor, m.on ? 'MAINTENANCE MODE ON' : 'MAINTENANCE MODE OFF', '', m.msg);
-      return out_({ ok: true, maint: m });
-    }
-    if (d.action === 'backupNow') {   // full copy of the spreadsheet in Google Drive
-      const f = DriveApp.getFileById(SpreadsheetApp.getActive().getId()).makeCopy('OSC BACKUP ' + Utilities.formatDate(new Date(), 'Asia/Manila', 'yyyy-MM-dd HH-mm'));
-      audit_(actor, 'BACKUP TO DRIVE', '', f.getName());
-      return out_({ ok: true, name: f.getName(), url: f.getUrl() });
-    }
-    if (d.action === 'restore') { const rr = restore_(d); if (rr.ok) audit_(actor, 'RESTORE (' + (d.mode === 'replace' ? 'REPLACE ALL' : 'ADD MISSING') + ')', '', rr.added + ' ADDED, ' + rr.skipped + ' SKIPPED' + (rr.snapshot ? ' | PREVIOUS DATA SAVED AS TAB ' + rr.snapshot : '')); return out_(rr); }
-    if (d.action === 'list') {
-      const v = s.getDataRange().getValues().slice(1).map(r => r.slice(0, HEAD.length).map((x, i) => TS_COLS[i] ? ts_(x) : str_(x)));   // slice: ignore any extra column left in the sheet
-      return out_({ ok: true, head: HEAD, rows: v, perm: { verExport: actor.role !== 'VERIFIER' || getCfg_().verExport !== false }, ev: evPub_(getEvent_(CTX.id) || activeEvent_()) });   // perm: the admin's current switch for verifier downloads
-    }
-    if (d.action === 'users') {
-      const v = usersSheet_().getDataRange().getValues().slice(1).filter(r => r[0]).map(r => [String(r[0]), String(r[1]), String(r[4]), String(r[5]), String(r[6]), roleOf_(r[8])]);
-      return out_({ ok: true, users: v, log: tail_(logSheet_(), 300) });   // staff list + recent scans in ONE round trip
-    }
-    if (d.action === 'scanlog') {
-      return out_({ ok: true, log: tail_(logSheet_(), 300) });
-    }
-    if (d.action === 'audit') {
-      return out_({ ok: true, log: tail_(auditSheet_(), 500) });
-    }
-    if (d.action === 'userAdd' || d.action === 'userUpdate' || d.action === 'userDelete') return out_(userAdmin_(d, actor));
-    if (d.action === 'setConfig') {   // website banner + access pass design
-      const cfg = d.config || {};
-      ['logo', 'siteBanner', 'passBanner'].forEach(k => { cfg[k] = media_(k, cfg[k]); }); // images -> Google Drive, config keeps only links
-      const f = cfgFile_(), txt = JSON.stringify(cfg);
-      if (f) f.setContent(txt); else DriveApp.createFile('osc_config.json', txt);
-      audit_(actor, 'SETTINGS / DESIGN SAVED', '', '');
-      return out_({ ok: true, config: cfg });
-    }
-    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    const init = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(o) };
+    if (o.action === 'register' || o.action === 'scan') { const ctl = new AbortController(); init.signal = ctl.signal; tm = setTimeout(() => ctl.abort(), o.action === 'register' ? 60000 : 25000); } // time limits: registration 60s, scan 25s
+    t = await (await fetch(API, init)).text();
+    const j = JSON.parse(t); if (j && j.maintenance && ROLE !== 'ADMIN') setTimeout(() => { MAINT = { on: true, msg: j.error }; try { if (ROLE) staffLogout(true); } catch (x) {} showMaint(j.error); }, 0);
+    if (j && j.expired && (ROLE === 'ENCODER' || ROLE === 'VERIFIER')) setTimeout(() => staffLogout(true), 0); return j;
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('TIMEOUT');
+    if (retry && READONLY.includes(o.action)) { await new Promise(r => setTimeout(r, 1200)); return api(o, false); }
+    if (t) throw new Error('SERVER SENT A WEB PAGE INSTEAD OF DATA: ' + t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220));
+    throw e;
+  } finally { clearTimeout(tm); if (L) busy(false); }
+};
+
+// ---- website banner
+const DEFNOTE = $('#cnote').innerHTML;
+function hero() {
+  const h = $('#hero'), b = CFG.siteBanner, r = document.documentElement.style;
+  h.style.backgroundImage = b ? (CFG.siteText ? `linear-gradient(180deg,#0b1b4d88,#0b1b4dcc),url(${b})` : `url(${b})`) : '';
+  h.classList.toggle('img', !!b);
+  h.querySelector('h1').textContent = CFG.siteTitle;
+  const evn = EV && EV.name && EV.name !== String(CFG.siteTitle || '').toUpperCase() ? EV.name : '';
+  h.querySelector('p').textContent = evn || CFG.siteSub;
+  $('#evline').textContent = EV ? [EV.date ? fmtDate(EV.date) + (EV.time ? ' \u00b7 ' + fmtTime(EV.time) : '') : '', EV.venue].filter(Boolean).join('   \u2022   ') : '';
+  $('#sbt').textContent = CFG.siteTitle || ''; $('#sblogo').hidden = !CFG.logo; if (CFG.logo) $('#sblogo').src = CFG.logo;
+  document.title = 'Registration | ' + (CFG.siteTitle || 'OWWA Serbisyo Caravan');
+  h.classList.toggle('notext', !CFG.siteText && !!b);
+  $('#logo').hidden = !CFG.logo; if (CFG.logo) $('#logo').src = CFG.logo;
+  $('#agency').textContent = CFG.agencyName || '';
+  $('#ntc').textContent = CFG.notice || ''; $('#ntc').hidden = !(CFG.notice && STEP[CUR]);
+  $('#ft').textContent = CFG.siteFooter || '';
+  r.setProperty('--p', CFG.colP); r.setProperty('--ac', CFG.colA);
+  document.body.classList.toggle('noanim', !CFG.anim);
+  $('#cnote').innerHTML = CFG.consentText && CFG.consentText.trim() ? esc(CFG.consentText).replace(/\n/g, '<br>') : DEFNOTE;
+}
+function isClosed() {   // the ACTIVE event decides: open switch, closing date, max registrants
+  if (!EV) return false;
+  return !EV.open || (EV.deadline && new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }) > EV.deadline) || (EV.max > 0 && COUNT >= EV.max);
+}
+function fmtDate(s) { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase() : ''; }
+function fmtTime(s) { const m = String(s || '').match(/^(\d{2}):(\d{2})$/); if (!m) return ''; let h = +m[1]; const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return h + ':' + m[2] + ' ' + ap; }
+function closed(msg) { $('#cmsg').textContent = msg || (EV && EV.closedMsg) || CFG.closedMsg || 'REGISTRATION IS NOW CLOSED. THANK YOU FOR YOUR INTEREST.'; show('closed'); }
+function showMaint(msg) { $('#mmsgp').textContent = msg || MAINT.msg || 'THE SYSTEM IS UNDER MAINTENANCE. PLEASE TRY AGAIN LATER.'; show('maint'); }
+function confetti() {
+  if (!CFG.anim) return; const cl = ['#f5b700', '#22c55e', '#3b82f6', '#ef4444', '#a855f7'];
+  for (let i = 0; i < 70; i++) {
+    const e = document.createElement('span'); e.className = 'cf'; e.style.left = Math.random() * 100 + 'vw'; e.style.background = cl[i % 5];
+    e.style.setProperty('--dx', (Math.random() * 160 - 80) + 'px'); e.style.animationDuration = 2 + Math.random() * 2.5 + 's'; e.style.animationDelay = Math.random() * .8 + 's';
+    document.body.appendChild(e); setTimeout(() => e.remove(), 5500);
+  }
+}
+
+// ---- CAPS on typing (email stays lowercase)
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.tagName === 'INPUT' && ['text', 'search', ''].includes(t.type) && t.id !== 'pw' && !t.hasAttribute('data-keep') && t.dataset.h !== 'EMAIL ADDRESS') {
+    const p = t.selectionStart; t.value = t.value.toUpperCase(); try { t.setSelectionRange(p, p) } catch (x) {}
+  }
+});
+$('#email').addEventListener('input', e => e.target.value = e.target.value.toLowerCase());
+$('#phone').addEventListener('input', e => {
+  let d = e.target.value.replace(/\D/g, '').slice(0, 11);
+  e.target.value = d.length > 7 ? d.slice(0, 4) + '-' + d.slice(4, 7) + '-' + d.slice(7) : d.length > 4 ? d.slice(0, 4) + '-' + d.slice(4) : d;
+});
+$('#birth').max = new Date().toISOString().slice(0, 10);
+$('#site').innerHTML = '<option value="">SELECT COUNTRY</option>' + COUNTRIES.map(c => `<option>${U(c)}</option>`).join('');
+
+// ---- Region 3 cascading dropdowns
+async function fill(sel, url, ph) {
+  sel.innerHTML = '<option value="">LOADING...</option>'; sel.disabled = true;
+  try {
+    const r = await (await fetch(url)).json(); r.sort((a, b) => a.name.localeCompare(b.name));
+    sel.innerHTML = `<option value="">${ph}</option>` + r.map(x => `<option value="${U(x.name)}" data-c="${x.code}">${U(x.name)}</option>`).join('');
+    sel.disabled = false;
+  } catch (e) { sel.innerHTML = '<option value="">FAILED TO LOAD - REFRESH PAGE</option>'; }
+}
+const code = s => s.selectedOptions[0] && s.selectedOptions[0].dataset.c;
+fill($('#prov'), PSGC + 'regions/030000000/provinces/', 'SELECT PROVINCE');
+$('#prov').onchange = () => { $('#brgy').innerHTML = ''; $('#brgy').disabled = true; $('#muni').innerHTML = ''; code($('#prov')) ? fill($('#muni'), PSGC + 'provinces/' + code($('#prov')) + '/cities-municipalities/', 'SELECT MUNICIPALITY / CITY') : $('#muni').disabled = true; };
+$('#muni').onchange = () => { $('#brgy').innerHTML = ''; code($('#muni')) ? fill($('#brgy'), PSGC + 'cities-municipalities/' + code($('#muni')) + '/barangays/', 'SELECT BARANGAY') : $('#brgy').disabled = true; };
+
+document.querySelectorAll('[name=isOfw]').forEach(r => r.onchange = () => {
+  const no = document.querySelector('[name=isOfw]:checked').value === 'NO';
+  $('#rel').hidden = !no; ['oLast', 'oFirst', 'oSuf', 'relSel'].forEach(i => $('#' + i).required = no);
+});
+
+// ---- submit
+const IDS = ['last', 'first', 'middle', 'suffix', 'birth', 'sex', 'phone', 'prov', 'muni', 'brgy', 'street', 'oLast', 'oFirst', 'oMid', 'oSuf', 'cat', 'site', 'pos'];
+$('#f').addEventListener('submit', async e => {
+  e.preventDefault(); const er = $('#err'); er.hidden = true;
+  if (!$('#f').reportValidity()) return;
+  if (ENCMODE && !$('#econs').checked) { er.textContent = 'PLEASE CONFIRM THAT THE REGISTRANT HAS GIVEN CONSENT TO THE DATA PRIVACY NOTICE.'; er.hidden = false; $('#econs').scrollIntoView({ block: 'center' }); return; }
+  if (!await ask({ t: ENCMODE ? 'SAVE REGISTRATION?' : 'SUBMIT REGISTRATION?', m: ENCMODE ? 'Please check the details against the registrant\'s form before saving.' : 'Please make sure all your details are correct before submitting.', ok: ENCMODE ? 'YES, SAVE' : 'YES, SUBMIT', k: 'gn' })) return;
+  const d = {}; IDS.forEach(i => d[i] = U($('#' + i).value));
+  d.email = $('#email').value.trim().toLowerCase();
+  d.isOfw = document.querySelector('[name=isOfw]:checked').value; d.rel = U($('#relSel').value);
+  const b = $('#sub'); b.disabled = true; b.textContent = 'SUBMITTING...'; $('#ld').hidden = false;
+  try {
+    const r = await api(ENCMODE ? { action: 'encode', pw: PW, data: d } : { action: 'register', data: d });
+    if (r.ok) pass(r.id, d.first + ' ' + (d.middle ? d.middle[0] + '. ' : '') + d.last + (d.suffix && d.suffix !== 'N/A' ? ' ' + d.suffix : ''), d.muni + ', ' + d.prov, r.mail);
+    else if (r.closed) closed(r.error); else { er.textContent = r.error || 'SOMETHING WENT WRONG.'; er.hidden = false; }
+  } catch (x) { er.textContent = x && x.message === 'TIMEOUT' ? 'THE CONNECTION TOOK TOO LONG. YOUR REGISTRATION MAY HAVE GONE THROUGH, SO CHECK YOUR EMAIL FOR YOUR PASS ID BEFORE SUBMITTING AGAIN. IF YOU DID NOT GET AN EMAIL, TRY AGAIN.' : 'NETWORK ERROR. PLEASE TRY AGAIN.'; er.hidden = false; }
+  $('#ld').hidden = true; b.disabled = false; b.textContent = ENCMODE ? 'SAVE REGISTRATION' : 'SUBMIT REGISTRATION';
+});
+
+// ---- access pass (design comes from CFG)
+function passHTML(id, name, loc, ev) {
+  const c = CFG, e = ev || EV;   // the pass shows the event's name, date and venue
+  const dt = e && e.date ? fmtDate(e.date) + (e.time ? ' \u00b7 ' + fmtTime(e.time) : '') : c.eventDate, vn = e && e.venue ? e.venue : c.venue;
+  const en = e && e.name && e.name !== String(c.passTitle || '').toUpperCase() ? '<b>' + esc(e.name) + '</b><br>' : '';
+  return `<div class="tk">` +
+    (c.passBanner ? `<img src="${c.passBanner}">` : `<div class="th" style="background:linear-gradient(135deg,${esc(c.color1)},${esc(c.color2)})">${c.logo && c.showAgency ? `<img class="lg" src="${c.logo}">` : ''}${c.showAgency && c.agencyName ? `<span class="ag">${esc(c.agencyName)}</span>` : ''}${esc(c.passTitle)}</div>`) +
+    `<div class="ps" style="background:${c.passBanner ? esc(c.color1) : esc(c.colA)};color:${c.passBanner ? '#fff' : '#1a1a1a'}">${esc(c.passSub)}</div>` +
+    `<div class="bd"><div class="nm">${esc(name)}</div>${c.showLoc ? `<small>${esc(loc)}</small>` : ''}` +
+    (c.showQR ? `<div class="qr" data-t="${esc(id)}"></div>` : '<div style="height:10px"></div>') +
+    `<small>ACCESS PASS ID</small><div class="id" style="color:${esc(c.color1)}">${esc(id)}</div></div>` +
+    `<div class="ft">${en}${esc(dt)}<br>${esc(vn)}<br><br>${esc(c.footer)}</div></div>`;
+}
+const mkQR = el => el.querySelectorAll('.qr').forEach(q => { q.innerHTML = ''; new QRCode(q, { text: q.dataset.t, width: 512, height: 512, correctLevel: QRCode.CorrectLevel.M }); });
+function zoomPass(id, name, loc, withDl, withDet, ev) {
+  const o = document.createElement('div'); o.id = 'zp';
+  o.innerHTML = '<div class="zh">TAP ANYWHERE TO CLOSE</div>' + passHTML(id, name, loc, ev) + (withDl ? '<button class="zd">' + ico('download') + 'DOWNLOAD ACCESS PASS</button>' : withDet ? '<button class="zd">' + ico('list') + 'VIEW FULL DETAILS</button>' : ''); mkQR(o);
+  document.body.appendChild(o);
+  const t = o.querySelector('.tk'), k = Math.min(innerWidth * .94 / t.offsetWidth, (withDl || withDet ? innerHeight - 170 : innerHeight * .9) / t.offsetHeight, 1.7);
+  o.style.setProperty('--k', k.toFixed(3));
+  const close = () => { o.remove(); document.removeEventListener('keydown', esc2); }, esc2 = e => { if (e.key === 'Escape') close(); };
+  o.onclick = close; document.addEventListener('keydown', esc2);
+  const b = o.querySelector('.zd'); if (b) b.onclick = e => { e.stopPropagation(); if (withDet) { close(); vdetails(id); } else dl(); };
+}
+document.addEventListener('click', e => { if (LASTP && e.target.closest('#pass .tk')) zoomPass(LASTP.id, LASTP.name, LASTP.loc, true); });
+function vpass(id) {
+  const r = DATA.find(x => x[0] === id); if (!r) return;
+  const sf = r[5] && String(r[5]).toUpperCase() !== 'N/A' ? r[5] : '';
+  zoomPass(r[0], [r[3], r[4] ? r[4][0] + '.' : '', r[2], sf].filter(Boolean).join(' '), r[11] + ', ' + r[10], false, true, EVV);
+}
+function pass(id, name, loc, mail) { COUNT++; $('#dh').textContent = ENCMODE ? 'REGISTRATION SAVED' : 'THANK YOU FOR REGISTERING FOR THE OWWA SERBISYO CARAVAN!'; $('#dp').textContent = ENCMODE ? 'Access Pass for ' + name + '. Print it, show it full size, or download it for the registrant.' : 'Here is your Access Pass. Please present it at the venue \u2014 it will serve as your pass for the event.'; LASTP = { id, name, loc }; $('#pass').innerHTML = passHTML(id, name, loc); mkQR($('#pass')); $('#mailmsg').hidden = true; $('#iabtip').hidden = !IAB; show('done'); confetti(); if (mail) setTimeout(() => mailPass(id), 900);
+  const mode = CFG.passDl || 'ask', phone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent), here = () => !$('#done').hidden;
+  $('#dq').hidden = true;
+  if (mode === 'auto' && !phone) setTimeout(() => { if (here()) dl(); }, 1800);                 // computers: save straight away
+  else if (mode !== 'off') setTimeout(() => { if (here()) $('#dq').hidden = false; }, 1500);   // phones need a tap, so ask
+}
+function dlYes() { $('#dq').hidden = true; dl(); }
+// shows the pass as a plain image (long-press / right-click to save) - used when a direct download is blocked
+function showImg(src) {
+  const o = document.createElement('div');
+  o.style.cssText = 'position:fixed;inset:0;background:#0b1b4dcc;z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;overflow:auto';
+  o.innerHTML = '<div style="color:#fff;font-weight:700;text-align:center;font-size:.9rem">PRESS AND HOLD THE IMAGE TO SAVE IT. IF NOTHING HAPPENS, TAKE A SCREENSHOT.</div><img src="' + src + '" style="max-width:340px;width:100%;border-radius:12px;background:#fff"><button class="alt" style="max-width:340px;width:100%">CLOSE</button>';
+  o.querySelector('button').onclick = () => o.remove(); document.body.appendChild(o);
+}
+// makes the pass image (used for download and for the email attachment)
+async function passCanvas() {
+  const el = $('#pass .tk'); if (!el) throw new Error('no pass');
+  const cap = ext => html2canvas(el, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false,
+    ignoreElements: ext ? n => n.tagName === 'IMG' && /^https?:/.test(n.getAttribute('src') || '') : () => false,
+    onclone: d => d.querySelectorAll('*').forEach(n => { n.style.animation = 'none'; }) }); // don't capture mid-animation
+  try { const c = await cap(false); c.toDataURL(); return c; }   // toDataURL throws if a remote image blocked the export
+  catch (e) { return await cap(true); }                           // retry without remote (Drive) images
+}
+async function mailPass(id) {
+  const m = $('#mailmsg'); m.hidden = false; m.style.color = ''; m.textContent = 'SENDING A COPY OF YOUR ACCESS PASS TO YOUR EMAIL...';
+  const done = (ok, t) => { m.style.color = ok ? '#166534' : '#b45309'; m.textContent = t; };
+  try {
+    let img = ''; try { img = (await passCanvas()).toDataURL('image/png'); } catch (e) { console.error(e); }
+    const r = await api({ action: 'emailPass', id, img });
+    if (r.ok || /ALREADY SENT/.test(r.error || '')) done(true, 'A COPY OF YOUR ACCESS PASS WAS SENT TO YOUR EMAIL.');
+    else done(false, 'THE EMAIL COULD NOT BE SENT. PLEASE DOWNLOAD YOUR ACCESS PASS BELOW.');
+  } catch (e) { done(false, 'THE EMAIL COULD NOT BE SENT. PLEASE DOWNLOAD YOUR ACCESS PASS BELOW.'); }
+}
+async function dl() {
+  const el = $('#pass .tk'); if (!el) return;
+  const fname = 'ACCESS-PASS-' + $('#pass .id').textContent + '.png';
+  let c;
+  try { c = await passCanvas(); } catch (e2) { console.error(e2); return note('COULD NOT CREATE THE IMAGE. PLEASE TAKE A SCREENSHOT OF YOUR ACCESS PASS INSTEAD.'); }
+  try {
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    if (!blob) throw new Error('empty image');
+    // direct download: no share sheet / 'open with' prompt (in-app browsers cannot download, so they get the image to press-and-hold)
+    if (/FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\//i.test(navigator.userAgent)) return showImg(c.toDataURL('image/png')); // in-app browsers block downloads
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  } catch (e) { console.error(e); showImg(c.toDataURL('image/png')); }
+}
+// register another person: back to a clean form (consent already accepted in this visit)
+function ask({ t, m, ok = 'CONFIRM', k = 'am', ic, info }) {
+  return new Promise(res => {
+    const ICN = { rd: 'trash', am: 'alert', gn: 'check', bl: 'alert' }, y = $('#cfy'), n = $('#cfn');
+    $('#cfi').className = 'ic ' + (k === 'bl' ? '' : k); $('#cfi').innerHTML = ico(ic || ICN[k] || 'alert');
+    $('#cft').textContent = t; $('#cfm').textContent = m || '';
+    y.textContent = ok; y.className = k === 'rd' ? 'red' : k === 'gn' ? 'grn' : ''; n.hidden = !!info;
+    const kd = e => { if (e.key === 'Escape') done(false); };
+    const done = v => { $('#cf').hidden = true; y.onclick = n.onclick = null; document.removeEventListener('keydown', kd); res(v); };
+    y.onclick = () => done(true); n.onclick = () => done(false); document.addEventListener('keydown', kd);
+    $('#cf').hidden = false; setTimeout(() => y.focus(), 50);
+  });
+}
+const note = m => ask({ t: 'NOTICE', m: String(m || ''), ok: 'OK', k: 'am', info: true });
+async function outAdmin() { if (await ask({ t: 'SIGN OUT?', m: 'You will need your password to sign in again.', ok: 'SIGN OUT', k: 'rd', ic: 'logout' })) { if (ROLE === 'ENCODER' || ROLE === 'VERIFIER') staffLogout(); else logout(); } }
+async function outStaff() { if (await ask({ t: 'SIGN OUT?', m: 'The scanner will stop and you will need to sign in again.', ok: 'SIGN OUT', k: 'rd', ic: 'logout' })) staffLogout(); }
+function askExit() { $('#cx').hidden = false; }
+window.addEventListener('beforeunload', e => { if (!$('#done').hidden) { e.preventDefault(); e.returnValue = ''; } }); // closing / refreshing the tab on the pass screen
+// ---- phone Back button: stay on the page and ask first (admin, scanner staff, and the pass screen)
+const guarded = () => ({ admin: 1, scan: 1, done: 1 })[CUR] || (ENCMODE && CUR === 'form');
+function guard() { if (guarded() && !(history.state && history.state.g)) history.pushState({ g: 1 }, ''); }
+window.addEventListener('popstate', () => {
+  if (!guarded()) return;
+  history.pushState({ g: 1 }, '');                                   // keep the user on this page
+  if (!$('#cf').hidden || !$('#cx').hidden) return;                  // a confirmation is already open
+  if (CUR === 'admin') outAdmin();
+  else if (CUR === 'scan') { if ($('#scan').classList.contains('live')) stopScan(); else if (ROLE === 'ENCODER') encBack(); else outStaff(); }
+  else if (ENCMODE) encExit();
+  else askExit();
+});
+document.addEventListener('pointerdown', guard, { passive: true });  // re-arm after a page refresh
+function toAdmin() { try { history.replaceState(null, '', '#admin'); } catch (x) {} $('#slerr').hidden = true; show('login'); restore(); }
+function toStaff() { try { history.replaceState(null, '', '#scan'); } catch (x) {} $('#lerr').hidden = true; show('slogin'); staffRestore(); }
+function formReset() {
+  $('#cx').hidden = true; $('#dq').hidden = true; $('#f').reset();
+  ['muni', 'brgy'].forEach(i => { $('#' + i).innerHTML = ''; $('#' + i).disabled = true; });
+  $('#rel').hidden = true; ['oLast', 'oFirst', 'oSuf', 'relSel'].forEach(i => $('#' + i).required = false);
+  $('#err').hidden = true; $('#pass').innerHTML = ''; $('#econs').checked = false; LASTP = null;
+}
+function newReg() {
+  formReset();
+  if (ENCMODE) { show('form'); return; }                                   // encoder: straight to the next form
+  isClosed() ? closed() : show('consent');                                 // everyone else starts again from the Data Privacy Consent
+}
+function nextReg() { if (ENCMODE) newReg(); else askExit(); }
+function encStart() {
+  formReset(); ENCMODE = true; document.body.classList.add('enc');
+  $('#encw').textContent = ROLE === 'ENCODER' ? 'ENCODED BY ' + ST.name + ' (' + ST.user + ')' : 'ENCODED BY ADMIN';
+  $('#sub').textContent = 'SAVE REGISTRATION'; show('form');
+}
+function encExit() { ENCMODE = false; document.body.classList.remove('enc'); formReset(); show('admin'); load(true); }
+
+// ---- admin
+async function adminLogin() {
+  PW = $('#pw').value; $('#lerr').hidden = true; busy(true, 'SIGNING IN', 'Verifying your password. Please wait...');
+  try { const r = await api({ action: 'login', pw: PW }); if (!r.ok) throw r.error; try { sessionStorage.setItem('osc_pw', PW); sessionStorage.setItem('osc_t', Date.now()); } catch (x) {} ROLE = 'ADMIN'; applyRole(); show('admin'); tab('H'); loadEvents(true); load(); setTimeout(() => { if (ROLE === 'ADMIN') { loadAudit(true); loadUsers(true); } }, 2500); }
+  catch (e) { $('#lerr').textContent = e || 'LOGIN FAILED'; $('#lerr').hidden = false; }
+  finally { busy(false); }
+}
+const DEFT = 'SUBMITTING YOUR REGISTRATION', DEFM = 'Please wait and do not close or refresh this page.';
+function busy(on, t, m) {
+  clearTimeout(BT);
+  if (on) { BZ++; $('#ldt').textContent = t; $('#ldm').textContent = m; $('#ld').hidden = false; }
+  else { BZ = Math.max(0, BZ - 1); if (!BZ) BT = setTimeout(() => { if (!BZ) { $('#ld').hidden = true; $('#ldt').textContent = DEFT; $('#ldm').textContent = DEFM; } }, 150); }
+}
+const TABS = ['H', 'L', 'E', 'U', 'A', 'S'], TT = { H: 'DASHBOARD', L: 'REGISTRANTS', E: 'EVENTS', U: 'STAFF ACCOUNTS', A: 'AUDIT LOG', S: 'SETTINGS' };
+const SUBS = ['gen', 'brand', 'reg', 'sec', 'bak', 'mnt'], SAVE_SUBS = ['gen', 'brand', 'reg', 'sec'];
+let CURSUB = 'gen';
+function applyRole() {
+  const lim = ROLE === 'ENCODER' || ROLE === 'VERIFIER';
+  ['E', 'U', 'A', 'S'].forEach(k => $('#n_' + k).hidden = lim);   // events, staff accounts, audit log and settings are admin-only
+  $('#n_scan').hidden = ROLE !== 'ENCODER';                         // verifiers are view-only: no scanning
+  $('#evsel').hidden = lim; $('#evnm').hidden = !lim;
+  $('#sbr').textContent = ROLE === 'ENCODER' ? 'ENCODER' : ROLE === 'VERIFIER' ? 'VERIFIER (VIEW ONLY)' : 'ADMINISTRATOR';
+  $('#sbu').textContent = lim ? ST.name + ' (' + ST.user + ')' : 'SIGNED IN AS ADMIN';
+  $('#bnew').hidden = ROLE === 'VERIFIER';
+  $('#bcsv').hidden = $('#bxls').hidden = ROLE === 'VERIFIER' && !PERM.verExport;   // the admin can switch verifier downloads off in Settings
+  evLabels(); maintUI();
+}
+function openEncoder(stats) { SSTATS = stats; PW = ''; applyRole(); show('admin'); tab(ROLE === 'ENCODER' ? 'L' : 'H'); load(); }
+function encScan() { openScanner(SSTATS); }
+function encBack() { stopScan(); show('admin'); }
+function idleReset() { clearTimeout(IDLE); const m = +CFG.idleMin; if (!m || $('#admin').hidden) return; IDLE = setTimeout(() => { if (ROLE === 'ENCODER' || ROLE === 'VERIFIER') { staffLogout(true); return; } logout(); $('#lerr').textContent = 'YOU WERE LOGGED OUT BECAUSE OF INACTIVITY.'; $('#lerr').hidden = false; }, m * 6e4); }
+['click', 'keydown', 'touchstart', 'scroll'].forEach(ev => document.addEventListener(ev, idleReset, { passive: true }));
+function dauto() { clearInterval(DAU); const on = $('#dauto').checked; try { localStorage.setItem('osc_da', on ? '1' : '0'); } catch (x) {} if (on && !$('#tabH').hidden) DAU = setInterval(() => load(true), 60000); }
+const MON = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+const pdt = s => {   // reads ISO (2026-11-08 22:27:00), M/D/YYYY h:mm AM/PM, D/M/YYYY (when the day is above 12), 24-hour times, "Nov 8, 2026 10:27 PM", and date-only values
+  s = String(s || '').replace(/[\u202f\u00a0]/g, ' ').trim(); if (!s) return null;
+  let m, y, mo, d, hh = 0, mi, ap;
+  const t = s.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp])?\.?[Mm]?/);
+  if (t) { hh = +t[1]; ap = t[3]; if (ap) { hh %= 12; if (/p/i.test(ap)) hh += 12; } }
+  if ((m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/))) { y = +m[3]; mo = +m[1]; d = +m[2]; if (mo > 12) { mo = +m[2]; d = +m[1]; } }
+  else if ((m = s.match(/([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/)) && MON[m[1].toUpperCase()]) { y = +m[3]; mo = MON[m[1].toUpperCase()]; d = +m[2]; }
+  else { const dt = new Date(s); if (isNaN(dt)) return null; return { y: dt.getFullYear(), m: dt.getMonth() + 1, d: dt.getDate(), h: dt.getHours() }; }
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= 31 ? { y, m: mo, d, h: hh } : null;
+};
+const ymd = o => o ? o.y + '-' + String(o.m).padStart(2, '0') + '-' + String(o.d).padStart(2, '0') : '';
+const tally = (rows, f) => { const m = {}; rows.forEach(r => { const k = f(r); if (k) m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+const hbar = (t, e, n) => { e = e.slice(0, n || 8); const mx = Math.max(1, ...e.map(x => x[1])); return `<div class="card"><h3>${t}</h3>` + (e.length ? e.map(([k, v]) => `<div class="hb"><span title="${esc(k)}">${esc(k)}</span><div class="tr"><i style="width:${Math.max(3, v / mx * 100)}%"></i></div><b>${v}</b></div>`).join('') : '<div class="em">NO DATA YET</div>') + '</div>'; };
+const vbar = (t, lab, val, ev) => { const mx = Math.max(1, ...val); return `<div class="card"><h3>${t}</h3><div class="vb">` + val.map((v, i) => `<div title="${esc(lab[i])}: ${v}"><em>${v || ''}</em><i style="height:calc((100% - 32px) * ${v / mx} + ${v ? 3 : 1}px)"></i><u>${i % ev === 0 ? esc(lab[i]) : ''}</u></div>`).join('') + '</div></div>'; };
+function dash() {
+  $('#evhead').innerHTML = EVV ? `<div class="evh"><div><b>${esc(EVV.name)}</b><small>${esc([EVV.date ? fmtDate(EVV.date) + (EVV.time ? ' \u00b7 ' + fmtTime(EVV.time) : '') : '', EVV.venue].filter(Boolean).join('  \u2022  '))}</small></div><span class="bg ${EVV.open ? 'y' : 'r'}">REGISTRATION ${EVV.open ? 'OPEN' : 'CLOSED'}</span></div>` : '';
+  const R = DATA, n = R.length, isIn = r => r[23] === 'YES', inn = R.filter(isIn).length, ins = R.filter(r => isIn(r) && !r[25]).length;
+  const day = ms => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }), today = day(Date.now());
+  const k = (v, l, c) => `<div class="kpi ${c}"><b>${v}</b><span>${l}</span></div>`;
+  $('#dk').innerHTML = k(n, 'TOTAL REGISTERED', 'b') + k(R.filter(r => ymd(pdt(r[1])) === today).length, 'REGISTERED TODAY', 'p') + k(inn, 'CHECKED IN', 'gn') + k(ins, 'INSIDE NOW', 'o') + k(n ? Math.round(inn / n * 100) + '%' : '0%', 'CHECK-IN RATE', 'b') + k(R.filter(r => r[14] === 'YES').length, 'OFW SELF-REGISTERED', 'p');
+  const bar = (t, v, mx) => { const p = mx > 0 ? Math.min(100, Math.round(v / mx * 100)) : (n ? Math.round(v / n * 100) : 0); return `<div style="margin-bottom:14px"><h3 style="margin:0 0 8px">${t}: ${v}${mx > 0 ? ' / ' + mx : ''} (${p}%)</h3><div class="pg"><i style="width:${p}%"></i></div></div>`; };
+  $('#dcap').innerHTML = (EVV && EVV.max > 0 ? bar('REGISTRATIONS', n, EVV.max) : '') + bar('CHECK-IN PROGRESS', inn, n);
+  const ds = Array.from({ length: 14 }, (_, i) => day(Date.now() - (13 - i) * 864e5)), dv = ds.map(y => R.filter(r => ymd(pdt(r[1])) === y).length);
+  const hv = Array(24).fill(0); R.forEach(r => { const o = pdt(r[24]); if (o) hv[o.h]++; });
+  const age = r => { const b = new Date(r[6]); return isNaN(b) ? -1 : Math.floor((Date.now() - b) / 31557600000); };
+  const ag = [['UNDER 18', 0, 17], ['18-29', 18, 29], ['30-44', 30, 44], ['45-59', 45, 59], ['60 AND UP', 60, 200]].map(([l, a, z]) => [l, R.filter(r => { const x = age(r); return x >= a && x <= z; }).length]).filter(x => x[1] > 0);
+  const bad = R.filter(r => !pdt(r[1])).length;
+  $('#dc').innerHTML = (bad ? `<div class="em" style="grid-column:1/-1;color:#b45309">${bad} OF ${n} REGISTRATION DATES COULD NOT BE READ, SO THEY ARE LEFT OUT OF THE DATE CHARTS.</div>` : '') + vbar('REGISTRATIONS - LAST 14 DAYS', ds.map(y => y.slice(5).replace('-', '/')), dv, 2) + vbar('CHECK-INS BY HOUR OF DAY', Array.from({ length: 24 }, (_, i) => String(i)), hv, 3) +
+    hbar('BY PROVINCE', tally(R, r => r[10])) + hbar('TOP MUNICIPALITIES / CITIES', tally(R, r => r[11] ? r[11] + ' (' + r[10] + ')' : '')) +
+    hbar('TOP JOBSITES (COUNTRY)', tally(R, r => r[21])) + hbar('CATEGORY', tally(R, r => r[20])) +
+    hbar('WHO REGISTERED', tally(R, r => r[14] === 'YES' ? 'THE OFW THEMSELVES' : r[14] === 'NO' ? 'A RELATIVE / REPRESENTATIVE' : '')) + hbar('SEX', tally(R, r => r[7])) +
+    hbar('AGE GROUPS', ag) + hbar('RELATIONSHIP TO OFW', tally(R, r => r[19])) + hbar('TOP OCCUPATIONS', tally(R, r => r[22]));
+  $('#dupd').textContent = 'LAST UPDATED ' + new Date().toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' }).toUpperCase();
+}
+function fl() { PG = 0; render(); }
+function pgo(d) { PG = Math.max(0, PG + d); render(); $('#tb').scrollIntoView({ block: 'nearest' }); }
+async function bkDrive() {
+  if (!await ask({ t: 'BACK UP TO GOOGLE DRIVE?', m: 'A full copy of your spreadsheet will be saved in your Google Drive.', ok: 'BACK UP', k: 'gn' })) return;
+  try {
+    const r = await api({ action: 'backupNow', pw: PW });
+    note(r.ok ? 'BACKUP SAVED IN YOUR GOOGLE DRIVE AS \"' + r.name + '\".' : r.error === 'UNKNOWN ACTION' ? 'UPDATE YOUR APPS SCRIPT CODE AND DEPLOY A NEW VERSION FIRST.' : (r.error || 'BACKUP FAILED.'));
+  } catch (e) { note('NETWORK ERROR. PLEASE TRY AGAIN.'); }
+}
+function csvParse(t) {
+  const out = []; let r = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { r.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; r.push(f); out.push(r); r = []; f = ''; }
+    else f += c;
+  }
+  if (f !== '' || r.length) { r.push(f); out.push(r); }
+  return out;
+}
+async function readBackup(f) {
+  if (!HEAD.length) throw new Error('OPEN THE REGISTRANTS TAB FIRST, THEN TRY AGAIN.');
+  const t = (await f.text()).replace(/^\ufeff/, ''); let recs;
+  if (/\.json$/i.test(f.name) || t.trim()[0] === '[') {
+    const j = JSON.parse(t); if (!Array.isArray(j)) throw new Error('THIS IS NOT A VALID BACKUP FILE.');
+    recs = j.map(o => HEAD.map(h => o[h] == null ? '' : o[h]));
+  } else {
+    const a = csvParse(t); if (a.length < 2) throw new Error('THE FILE HAS NO RECORDS.');
+    const hd = a[0].map(x => x.trim().toUpperCase()), ix = HEAD.map(h => hd.indexOf(h.toUpperCase()));
+    if (ix[0] < 0 || ix[2] < 0 || ix[3] < 0) throw new Error('THIS DOES NOT LOOK LIKE A BACKUP FROM THIS SYSTEM.');
+    recs = a.slice(1).filter(r => r.some(x => x)).map(r => ix.map(i => i < 0 ? '' : r[i]));
+  }
+  if (!recs.length) throw new Error('THE FILE HAS NO RECORDS.');
+  return recs;
+}
+let RROWS = [];
+$('#rf').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { RROWS = await readBackup(f); $('#rsi').textContent = f.name + ' \u2014 ' + RROWS.length + ' RECORD(S) FOUND'; document.querySelector('[name=rsm][value=merge]').checked = true; rsd(); $('#rs').hidden = false; }
+  catch (x) { note(x && x.message ? x.message : 'COULD NOT READ THE FILE.'); }
+};
+function rsd() {
+  const rp = document.querySelector('[name=rsm]:checked').value === 'replace';
+  $('#rsd').textContent = rp ? 'Deletes ALL current records and loads the file instead. A copy of the current data is saved first as a new tab in your Google Sheet.' : 'Adds only the records that are not in the system yet. Existing records stay as they are.';
+  $('#rsy').className = rp ? 'red' : '';
+}
+async function doRestore() {
+  const rp = document.querySelector('[name=rsm]:checked').value === 'replace';
+  if (!await ask({ t: rp ? 'REPLACE ALL DATA?' : 'RESTORE RECORDS?', m: rp ? 'All ' + DATA.length + ' current records will be replaced by the ' + RROWS.length + ' records in the file. A copy of the current data is saved first.' : 'Add the missing records from the file? Existing records stay unchanged.', ok: rp ? 'REPLACE ALL' : 'RESTORE', k: rp ? 'rd' : 'gn' })) return;
+  $('#rs').hidden = true;
+  try {
+    const r = await api({ action: 'restore', pw: PW, mode: rp ? 'replace' : 'merge', rows: RROWS });
+    if (r.ok) { load(true); note('RESTORE COMPLETE. ' + r.added + ' RECORD(S) ADDED, ' + r.skipped + ' SKIPPED (ALREADY EXIST).' + (r.snapshot ? '\nYOUR PREVIOUS DATA WAS SAVED IN THE SHEET TAB \"' + r.snapshot + '\".' : '')); }
+    else note(r.error === 'UNKNOWN ACTION' ? 'UPDATE YOUR APPS SCRIPT CODE AND DEPLOY A NEW VERSION FIRST.' : (r.error || 'RESTORE FAILED.'));
+  } catch (e) { note('NETWORK ERROR. PLEASE TRY AGAIN. CHECK THE REGISTRANTS TAB BEFORE RETRYING.'); }
+}
+function bak() { const o = DATA.map(r => Object.fromEntries(HEAD.map((h, i) => [h, r[i]]))), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(o, null, 1)], { type: 'application/json' })); a.download = 'caravan-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click(); }
+async function chPw() {
+  const a = $('#npw').value, b = $('#npw2').value, m = $('#pwmsg'); m.style.color = '#b91c1c';
+  if (a.length < 8) return m.textContent = 'NEW PASSWORD MUST BE AT LEAST 8 CHARACTERS.';
+  if (a !== b) return m.textContent = 'PASSWORDS DO NOT MATCH.';
+  if (!await ask({ t: 'CHANGE PASSWORD?', m: 'Your admin password will be replaced right away.', ok: 'CHANGE', k: 'am' })) return;
+  busy(true, 'UPDATING PASSWORD', 'Please wait...');
+  try {
+    const r = await api({ action: 'changePw', pw: PW, newPw: a });
+    if (r.ok) { PW = a; try { sessionStorage.setItem('osc_pw', a); } catch (x) {} $('#npw').value = $('#npw2').value = ''; m.style.color = '#166534'; m.textContent = 'PASSWORD CHANGED. USE IT NEXT TIME YOU SIGN IN.'; }
+    else m.textContent = r.error === 'UNKNOWN ACTION' ? 'UPDATE YOUR APPS SCRIPT CODE AND DEPLOY A NEW VERSION FIRST.' : (r.error || 'FAILED.');
+  } catch (e) { m.textContent = 'NETWORK ERROR. PLEASE TRY AGAIN.'; }
+  busy(false);
+}
+function navToggle() { document.body.classList.toggle('nav-open'); }
+function navClose() { document.body.classList.remove('nav-open'); }
+function nav(t) { navClose(); tab(t); }
+function tab(t) {
+  TABS.forEach(k => { $('#tab' + k).hidden = t !== k; $('#n_' + k).classList.toggle('on', t === k); });
+  $('#ahT').textContent = TT[t]; evLabels(); $('#sv').hidden = true; $('#dmsg').textContent = '';
+  clearInterval(DAU); if (t === 'H') { try { $('#dauto').checked = localStorage.getItem('osc_da') === '1'; } catch (x) {} dauto(); }
+  if (t === 'U') { if (UL.length) { renderUsers(); loadUsers(true); } else loadUsers(); }
+  if (t === 'A') { if (AL.length) { aRender(); loadAudit(true); } else loadAudit(); }
+  if (t === 'E') { if (EVS.length) { renderEvents(); loadEvents(true); } else loadEvents(); }
+  if (t === 'S') { document.querySelectorAll('[data-k]').forEach(i => { const v = CFG[i.dataset.k]; i.type === 'checkbox' ? i.checked = !!v : i.value = v == null ? '' : v }); stab(CURSUB); }
+  idleReset(); scrollTo(0, 0);
+}
+function stab(k) {   // tabs inside Settings
+  CURSUB = k; SUBS.forEach(x => { $('#sp_' + x).hidden = x !== k; $('#st_' + x).classList.toggle('on', x === k); });
+  $('#sv').hidden = !SAVE_SUBS.includes(k); $('#dmsg').textContent = '';
+  if (k === 'brand') prev(); if (k === 'reg') bstat(); if (k === 'mnt') { maintUI(); refreshMaint(); } if (k === 'bak') $('#bkev').textContent = EVV ? EVV.name : '';
+}
+function evLabels() {
+  const lim = ROLE === 'ENCODER' || ROLE === 'VERIFIER', e = EVV || EVS.find(x => x.id === CUREV) || EV;
+  $('#evnm').textContent = e ? e.name : ''; $('#evinfo').textContent = e ? [e.date ? fmtDate(e.date) : '', e.venue].filter(Boolean).join('  \u2022  ') : '';
+  $('#ahS').textContent = (lim && ST.name ? ST.name + ' (' + ST.user + ')  \u00b7  ' : '') + (e ? e.name : '');
+  const act = EVS.find(x => x.id === EVA), off = ROLE === 'ADMIN' && EVA && CUREV && CUREV !== EVA;
+  $('#evnote').hidden = !off; if (off) $('#evnote').innerHTML = '<b>YOU ARE VIEWING A NON-ACTIVE EVENT.</b> Public registration and staff scanning currently use <b>' + esc(act ? act.name : '') + '</b>.';
+}
+async function loadEvents(quiet) {
+  const r = await api({ action: 'events', pw: PW }, true, quiet);
+  if (!r.ok) { if (r.error === 'UNKNOWN ACTION') $('#oldbk').hidden = false; return quiet ? 0 : note(r.error); }
+  $('#oldbk').hidden = true; EVS = r.events; EVA = r.active;
+  if (!CUREV || !EVS.find(e => e.id === CUREV)) CUREV = EVA;
+  EVV = EVS.find(e => e.id === CUREV) || EVV; evSel(); renderEvents(); evLabels();
+}
+function evSel() { $('#evsel').innerHTML = EVS.map(e => `<option value="${esc(e.id)}"${e.id === CUREV ? ' selected' : ''}>${esc(e.name)}${e.id === EVA ? ' (ACTIVE)' : ''}${e.archived ? ' (ARCHIVED)' : ''}</option>`).join(''); }
+function evPick() { CUREV = $('#evsel').value; EVV = EVS.find(e => e.id === CUREV) || null; DATA = []; FR = []; render(); dash(); evLabels(); renderEvents(); load(); }
+function evView(id) { $('#evsel').value = id; evPick(); tab('L'); }
+function refreshPublic() { return fetch(API, { cache: 'no-store' }).then(r => r.json()).then(r => { EV = r.event || EV; COUNT = +r.count || COUNT; MAINT = r.maint || MAINT; VER = +r.ver || VER; hero(); maintUI(); }).catch(() => {}); }
+function renderEvents() {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+  $('#evsum').textContent = EVS.length + ' EVENT(S)';
+  $('#evl').innerHTML = EVS.length ? EVS.map(e => {
+    const full = e.max > 0 && e.count >= e.max, shut = !e.open || (e.deadline && today > e.deadline), st = shut ? 'CLOSED' : full ? 'FULL' : 'OPEN', act = e.id === EVA;
+    const pc = e.max > 0 ? Math.min(100, Math.round(e.count / e.max * 100)) : 0;
+    return `<div class="evc${act ? ' act' : ''}${e.archived ? ' arc' : ''}"><div class="evt"><b>${esc(e.name)}</b><span>${act ? '<span class="bg y">ACTIVE EVENT</span>' : ''}${e.archived ? '<span class="bg">ARCHIVED</span>' : ''}${e.id === CUREV ? '<span class="bg o">VIEWING</span>' : ''}</span></div>` +
+      `<div class="evm"><span>DATE</span>${esc(e.date ? fmtDate(e.date) + (e.time ? ' \u00b7 ' + fmtTime(e.time) : '') : '-')}</div><div class="evm"><span>VENUE</span>${esc(e.venue || '-')}</div>` +
+      (e.desc ? `<div class="evm"><span>NOTES</span>${esc(e.desc)}</div>` : '') +
+      `<div class="evp"><span>REGISTERED: <b>${e.count}</b>${e.max > 0 ? ' / ' + e.max : ' (NO LIMIT)'}</span><span class="bg ${st === 'OPEN' ? 'y' : 'r'}">REGISTRATION ${st}</span></div>` + (e.max > 0 ? `<div class="pg"><i style="width:${pc}%"></i></div>` : '') +
+      `<div class="evb"><button class="alt" onclick="evView('${esc(e.id)}')">VIEW DATA</button>${act || e.archived ? '' : `<button class="grn" onclick="evActivate('${esc(e.id)}')">SET ACTIVE</button>`}<button onclick="evEdit('${esc(e.id)}')">EDIT</button>${act ? '' : `<button class="${e.archived ? 'alt' : 'red'}" onclick="evArch('${esc(e.id)}',${!e.archived})">${e.archived ? 'RESTORE' : 'ARCHIVE'}</button>`}</div></div>`;
+  }).join('') : '<div class="em">NO EVENTS YET.</div>';
+}
+function evNew() {
+  $('#evmt').textContent = 'CREATE NEW EVENT'; $('#evid').value = ''; ['evn', 'evv', 'evd', 'evt', 'evx', 'evdl', 'evcm', 'evde'].forEach(i => $('#' + i).value = '');
+  $('#evo').value = 'YES'; $('#eva').checked = false; $('#evar').hidden = false; $('#evsave').textContent = 'CREATE EVENT'; $('#everr').hidden = true; $('#evm').hidden = false; setTimeout(() => $('#evn').focus(), 80);
+}
+function evEdit(id) {
+  const e = EVS.find(x => x.id === id); if (!e) return;
+  $('#evmt').textContent = 'EDIT EVENT'; $('#evid').value = e.id; $('#evn').value = e.name; $('#evv').value = e.venue; $('#evd').value = e.date; $('#evt').value = e.time; $('#evx').value = e.max; $('#evo').value = e.open ? 'YES' : 'NO';
+  $('#evdl').value = e.deadline; $('#evcm').value = e.closedMsg; $('#evde').value = e.desc; $('#evar').hidden = true; $('#evsave').textContent = 'SAVE CHANGES'; $('#everr').hidden = true; $('#evm').hidden = false;
+}
+async function evSave() {
+  const id = $('#evid').value, er = $('#everr'); er.hidden = true;
+  const o = { name: $('#evn').value.trim(), venue: $('#evv').value.trim(), date: $('#evd').value, time: $('#evt').value, max: $('#evx').value.trim(), open: $('#evo').value, deadline: $('#evdl').value, closedMsg: $('#evcm').value.trim(), desc: $('#evde').value.trim(), makeActive: !id && $('#eva').checked };
+  const miss = !o.name ? 'EVENT NAME' : !o.venue ? 'VENUE' : !o.date ? 'EVENT DATE' : o.max === '' ? 'MAX REGISTRANTS' : '';
+  if (miss) { er.textContent = miss + ' IS REQUIRED.'; er.hidden = false; return; }
+  if (!await ask({ t: id ? 'SAVE EVENT?' : 'CREATE EVENT?', m: id ? 'Update the details of this event?' + (o.name.toUpperCase() !== (EVS.find(x => x.id === id) || {}).name ? '\nIts registration sheet will be renamed too.' : '') : 'A new registration sheet named \"' + o.name.toUpperCase() + '\" will be added to your Google Sheet.' + (o.makeActive ? '\nIt becomes the ACTIVE event right away: public registration and staff scanning switch to it.' : ''), ok: id ? 'SAVE' : 'CREATE', k: 'gn' })) return;
+  try {
+    const r = await api({ action: id ? 'eventUpdate' : 'eventCreate', pw: PW, id, ...o });
+    if (!r.ok) { er.textContent = r.error === 'UNKNOWN ACTION' ? 'UPDATE YOUR APPS SCRIPT CODE AND DEPLOY A NEW VERSION FIRST.' : (r.error || 'FAILED.'); er.hidden = false; return; }
+    $('#evm').hidden = true; if (!id && o.makeActive) { CUREV = r.event.id; }
+    await loadEvents(true); refreshPublic(); if (r.event.id === CUREV) load(true);
+  } catch (e) { er.textContent = 'NETWORK ERROR. PLEASE TRY AGAIN.'; er.hidden = false; }
+}
+async function evActivate(id) {
+  const e = EVS.find(x => x.id === id); if (!e) return;
+  if (!await ask({ t: 'SET ACTIVE EVENT?', m: 'Public registration, staff scanning and encoding will switch to \"' + e.name + '\" right away.', ok: 'SET ACTIVE', k: 'am' })) return;
+  const r = await api({ action: 'eventActive', pw: PW, id }); if (!r.ok) return note(r.error);
+  await loadEvents(true); refreshPublic();
+}
+async function evArch(id, flag) {
+  const e = EVS.find(x => x.id === id); if (!e) return;
+  if (!await ask({ t: flag ? 'ARCHIVE EVENT?' : 'RESTORE EVENT?', m: flag ? '\"' + e.name + '\" is hidden from normal use. Its registrations stay in the sheet.' : '\"' + e.name + '\" becomes available again.', ok: flag ? 'ARCHIVE' : 'RESTORE', k: flag ? 'rd' : 'gn' })) return;
+  const r = await api({ action: 'eventArchive', pw: PW, id, archive: flag }); if (!r.ok) return note(r.error);
+  await loadEvents(true);
+}
+function maintUI() {
+  const on = MAINT.on, st = $('#mstat'); if (!st) return;
+  st.textContent = on ? 'STATUS: MAINTENANCE MODE IS ON' : 'STATUS: SYSTEM IS LIVE'; st.style.color = on ? '#b91c1c' : '#166534';
+  $('#mmsg').value = MAINT.msg || ''; $('#mbtn').textContent = on ? 'TURN OFF MAINTENANCE MODE' : 'TURN ON MAINTENANCE MODE'; $('#mbtn').className = on ? 'grn' : 'red';
+  $('#mbar').hidden = !(on && ROLE === 'ADMIN');
+}
+function refreshMaint() { fetch(API, { cache: 'no-store' }).then(r => r.json()).then(r => { MAINT = r.maint || { on: false, msg: '' }; maintUI(); }).catch(() => {}); }
+async function setMaint() {
+  const on = !MAINT.on;
+  if (!await ask({ t: on ? 'TURN ON MAINTENANCE?' : 'TURN OFF MAINTENANCE?', m: on ? 'Registration and all staff logins will be blocked, and signed-in staff will be logged out. Admins can still sign in.' : 'The system will be available to everyone again.', ok: on ? 'TURN ON' : 'TURN OFF', k: on ? 'rd' : 'gn' })) return;
+  try {
+    const r = await api({ action: 'setMaint', pw: PW, on, msg: $('#mmsg').value.trim() });
+    if (r.ok) { MAINT = r.maint; maintUI(); } else note(r.error === 'UNKNOWN ACTION' ? 'UPDATE YOUR APPS SCRIPT CODE AND DEPLOY A NEW VERSION FIRST.' : (r.error || 'FAILED.'));
+  } catch (e) { note('NETWORK ERROR. PLEASE TRY AGAIN.'); }
+}
+function bstat() {
+  const el = $('#bst'); if (!el) return;
+  const ok = VER >= 16;
+  el.style.color = ok ? '#166534' : '#b91c1c';
+  el.textContent = ok ? 'BACKEND OK \u00b7 VERSION ' + VER + (EV ? ' \u00b7 ACTIVE EVENT: ' + EV.name : '')
+    : 'WARNING: THE BACKEND IS OUTDATED (EVENTS NEED VERSION 16 OR NEWER). In Apps Script: Deploy > Manage deployments > pencil > Version: New version > Deploy.';
+}
+const prev = () => { $('#pv').innerHTML = passHTML('OSC-0001-ABC', 'JUAN D. DELA CRUZ', 'CABANATUAN CITY, NUEVA ECIJA'); mkQR($('#pv')); };
+['input', 'change'].forEach(ev => document.addEventListener(ev, e => {
+  const k = e.target.dataset && e.target.dataset.k; if (!k) return;
+  CFG[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; prev(); hero(); bstat();
+}));
+function pick(k, w) { PK = k; PWID = w; $('#fi').value = ''; $('#fi').click(); }
+async function clr(k) { if (!await ask({ t: 'REMOVE IMAGE?', m: 'The image will be removed once you save your changes.', ok: 'REMOVE', k: 'rd' })) return; CFG[k] = ''; prev(); hero(); }
+$('#fi').onchange = e => {
+  const f = e.target.files[0]; if (!f) return; const im = new Image();
+  im.onload = () => {
+    const w = Math.min(PWID, im.width), c = document.createElement('canvas'), x = c.getContext('2d'); c.width = w; c.height = im.height * w / im.width;
+    const lg = PK === 'logo'; if (!lg) { x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); } x.drawImage(im, 0, 0, c.width, c.height);
+    CFG[PK] = lg ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', .82); prev(); hero(); $('#dmsg').textContent = 'IMAGE ADDED. CLICK "SAVE CHANGES" TO PUBLISH.';
+  }; im.src = URL.createObjectURL(f);
+};
+async function saveCfg() {
+  if (!await ask({ t: 'SAVE CHANGES?', m: 'These changes go live for everyone right away.', ok: 'SAVE', k: 'gn' })) return;
+  $('#dmsg').textContent = 'SAVING...';
+  try { const r = await api({ action: 'setConfig', pw: PW, config: CFG }); if (r.ok && r.config) { CFG = { ...CFG, ...r.config }; hero(); prev(); bstat(); } $('#dmsg').textContent = r.ok ? 'SAVED. IT IS NOW LIVE FOR EVERYONE.' : (r.error || 'FAILED'); }
+  catch (e) { $('#dmsg').textContent = 'SAVE FAILED. TRY AGAIN.'; }
+}
+async function load(quiet) {
+  const r = await api({ action: 'list', pw: PW }, true, quiet); if (!r.ok) { if (/PASSWORD/i.test(r.error || '')) logout(); return note(r.error); }
+  if (r.perm) { PERM = r.perm; applyRole(); }
+  if (r.ev) { EVV = r.ev; evLabels(); }
+  HEAD = r.head; DATA = r.rows; COUNT = DATA.length; render(); bstat(); dash();
+}
+function render() {
+  const q = U($('#q').value), fs = $('#fst').value, fp = $('#fpr').value, fc = $('#fct').value;
+  const isIn = r => r[23] === 'YES', stOf = r => !isIn(r) ? 'R' : r[25] ? 'O' : 'I';
+  const ps = [...new Set(DATA.map(r => r[10]).filter(Boolean))].sort(), sel = $('#fpr');
+  if (sel.options.length !== ps.length + 1) sel.innerHTML = '<option value="">ALL PROVINCES</option>' + ps.map(p => `<option${p === fp ? ' selected' : ''}>${esc(p)}</option>`).join('');
+  FR = DATA.filter(r => (!q || r.join(' ').toUpperCase().includes(q)) && (!fs || stOf(r) === fs) && (!fp || r[10] === fp) && (!fc || r[20] === fc));
+  const pages = Math.max(1, Math.ceil(FR.length / PER)); PG = Math.min(PG, pages - 1);
+  const rows = FR.slice(PG * PER, PG * PER + PER);
+  $('#cnt').textContent = 'SHOWING ' + FR.length + ' OF ' + DATA.length + ' REGISTRATIONS'; $('#pgi').textContent = 'PAGE ' + (PG + 1) + ' OF ' + pages;
+  $('#tb').innerHTML = '<tr><th>PASS ID</th><th>NAME</th><th>BIRTHDATE</th><th>CONTACT</th><th>EMAIL</th><th>MUNICIPALITY</th><th>OFW?</th><th>STATUS</th><th>IN</th><th>OUT</th><th>BY</th><th>ACTIONS</th></tr>' +
+    rows.map(r => {
+      const st = !isIn(r) ? ['REGISTERED', ''] : r[25] ? ['CHECKED OUT', 'o'] : ['CHECKED IN', 'y'];
+      return `<tr><td data-l="PASS ID"><b>${esc(r[0])}</b></td><td data-l="NAME">${esc(r[2])}, ${esc(r[3])} ${esc(r[4])}${r[5] && String(r[5]).toUpperCase() !== 'N/A' ? ' ' + esc(r[5]) : ''}</td><td data-l="BIRTHDATE">${esc(r[6])}</td><td data-l="CONTACT">${esc(r[8])}</td><td data-l="EMAIL">${esc(r[9])}</td><td data-l="MUNICIPALITY">${esc(r[11])}</td><td data-l="OFW?">${esc(r[14])}</td>` +
+        `<td data-l="STATUS"><span class="bg ${st[1]}">${st[0]}</span></td><td data-l="CHECKED IN AT">${esc(r[24] || '-')}</td><td data-l="CHECKED OUT AT">${esc(r[25] || '-')}</td><td data-l="SCANNED BY">${esc(r[26] || '-')}</td>` +
+        `<td class="act">${ib('alt', `vpass('${esc(r[0])}')`, 'eye', 'VIEW PASS')}${ROLE === 'VERIFIER' ? '' : `${ib('', `edit('${esc(r[0])}')`, 'edit', 'EDIT')}${ib('grn', `chk('${esc(r[0])}',${!isIn(r)})`, isIn(r) ? 'undo' : 'check', isIn(r) ? 'UNDO' : 'CHECK-IN')}${ib('red', `del('${esc(r[0])}')`, 'trash', 'DELETE')}`}</td></tr>`;
+    }).join('');
+}
+$('#q').oninput = fl;
+async function chk(id, v) { if (!await ask({ t: v ? 'CHECK IN?' : 'UNDO CHECK-IN?', m: v ? 'Mark ' + id + ' as checked in?' : 'Remove the check-in of ' + id + '?', ok: v ? 'CHECK IN' : 'UNDO', k: v ? 'gn' : 'am' })) return; const r = await api({ action: 'checkin', pw: PW, id, value: v }); r.ok ? load() : note(r.error); }
+async function del(id) { if (!await ask({ t: 'DELETE RECORD?', m: 'Delete ' + id + '? This cannot be undone.', ok: 'DELETE', k: 'rd' })) return; const r = await api({ action: 'delete', pw: PW, id }); r.ok ? load() : note(r.error); }
+function edit(id) {
+  EDIT = DATA.find(r => r[0] === id);
+  $('#mf').innerHTML = `<div class="full"><b>${esc(id)}</b></div>` + HEAD.map((h, i) => i > 1 && i < 23 ? `<div><label>${esc(h)}</label><input data-h="${esc(h)}" value="${esc(EDIT[i])}"></div>` : '').join('');
+  $('#modal').hidden = false;
+}
+async function saveEdit() {
+  if (!await ask({ t: 'SAVE CHANGES?', m: 'Update the details of ' + EDIT[0] + '?', ok: 'SAVE', k: 'gn' })) return;
+  const values = {}; document.querySelectorAll('#mf [data-h]').forEach(i => values[i.dataset.h] = i.value);
+  const r = await api({ action: 'update', pw: PW, id: EDIT[0], values }); if (r.ok) { $('#modal').hidden = true; load(); } else note(r.error);
+}
+const safe = v => { v = String(v == null ? '' : v); return /^[=+\-@\t\r]/.test(v) ? "'" + v : v; };   // stops a cell such as =HYPERLINK(...) from running when opened in Excel
+const today = () => new Date().toISOString().slice(0, 10);
+function logExp(fmt, n, all) { api({ action: 'logexp', pw: PW, fmt, n, note: all ? 'ALL RECORDS' : 'AS FILTERED' }, true, true).catch(() => {}); }
+const noExport = () => { if (ROLE === 'VERIFIER' && !PERM.verExport) { note('DOWNLOADS ARE NOT ALLOWED FOR YOUR ACCOUNT.'); return true; } return false; };
+function csv(all) {
+  if (noExport()) return;
+  const rows = all ? DATA : FR, e = v => '"' + safe(v).replace(/"/g, '""') + '"';
+  const t = [HEAD, ...rows].map(r => r.map(e).join(',')).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + t], { type: 'text/csv' })); a.download = 'caravan-registrations-' + today() + '.csv'; a.click();
+  logExp('CSV', rows.length, all);
+}
+async function xlsx(all) {
+  if (noExport()) return;
+  const rows = all ? DATA : FR;
+  try {
+    if (!window.XLSX) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); });
+    const ws = XLSX.utils.aoa_to_sheet([HEAD, ...rows.map(r => r.map(v => v == null ? '' : String(v)))]);
+    ws['!cols'] = HEAD.map(h => ({ wch: Math.min(34, Math.max(13, h.length + 2)) }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Registrations');
+    XLSX.writeFile(wb, 'caravan-registrations-' + today() + '.xlsx');
+    logExp('EXCEL', rows.length, all);
+  } catch (e) { note('THE EXCEL FILE COULD NOT BE CREATED (IT NEEDS AN INTERNET CONNECTION). PLEASE USE EXPORT CSV INSTEAD \u2014 IT OPENS IN EXCEL TOO.'); }
+}
+let DMID = '';
+function vdetails(id) {
+  const r = DATA.find(x => x[0] === id); if (!r) return; DMID = id;
+  const h = i => r[i] == null ? '' : String(r[i]).trim(), na = v => v && v.toUpperCase() !== 'N/A' ? v : '';
+  const nm = (l, f, m, sf) => [l ? l + ',' : '', f, m, na(sf)].filter(Boolean).join(' ');
+  const b = new Date(h(6)), age = isNaN(b) ? '' : Math.floor((Date.now() - b) / 31557600000);
+  const self = h(14) === 'YES', st = h(23) !== 'YES' ? 'REGISTERED' : h(25) ? 'CHECKED OUT' : 'CHECKED IN', me = nm(h(2), h(3), h(4), h(5));
+  const row = (l, v) => `<div class="dr"><span>${l}</span><b>${esc(v || '-')}</b></div>`, sec = (t, rows) => `<div class="dt">${t}</div>${rows.join('')}`;
+  $('#dmn').textContent = me; $('#dmi').textContent = id + ' \u00b7 ' + st;
+  $('#dmb').innerHTML =
+    sec('PERSONAL INFORMATION', [row('FULL NAME', me), row('BIRTHDATE', h(6) + (age !== '' ? '  (' + age + ' YEARS OLD)' : '')), row('SEX', h(7)), row('CONTACT NUMBER', h(8)), row('EMAIL ADDRESS', h(9))]) +
+    sec('ADDRESS', [row('PROVINCE', h(10)), row('MUNICIPALITY / CITY', h(11)), row('BARANGAY', h(12)), row('STREET / LOT / HOUSE NO.', h(13))]) +
+    sec('OFW INFORMATION', [row('REGISTERED BY', self ? 'THE OFW THEMSELVES' : 'A RELATIVE / REPRESENTATIVE'), row('OFW NAME', self ? me : nm(h(15), h(16), h(17), h(18))), ...(self ? [] : [row('RELATIONSHIP TO OFW', h(19))]), row('CATEGORY', h(20)), row('JOBSITE (COUNTRY)', h(21)), row('POSITION / OCCUPATION', h(22))]) +
+    sec('REGISTRATION & STATUS', [row('PASS ID', id), row('REGISTERED AT', h(1)), row('STATUS', st), row('CHECKED IN AT', h(24)), row('CHECKED OUT AT', h(25)), row('SCANNED BY', h(26)), row('PASS EMAILED AT', h(27))]);
+  $('#dme').hidden = ROLE === 'VERIFIER'; $('#dm').hidden = false;
+}
+$('#dm').onclick = e => { if (e.target.id === 'dm') $('#dm').hidden = true; };
+function dmEdit() { $('#dm').hidden = true; edit(DMID); }
+
+
+// ---- admin: staff accounts + scan log
+async function loadAudit(quiet) {
+  const r = await api({ action: 'audit', pw: PW }, true, quiet); if (!r.ok) return quiet ? 0 : note(r.error === 'UNKNOWN ACTION' ? 'UPDATE YOUR APPS SCRIPT CODE AND DEPLOY A NEW VERSION FIRST.' : r.error);
+  AL = r.log;
+  const fill = (id, i, all) => { const sel = $('#' + id), cur = sel.value, v = [...new Set(AL.map(x => x[i]).filter(Boolean))].sort(); sel.innerHTML = '<option value="">' + all + '</option>' + v.map(x => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join(''); };
+  fill('ausr', 1, 'ALL USERS'); fill('aact', 3, 'ALL ACTIONS'); aRender();
+}
+function aRender() {
+  const q = U($('#aq').value), u = $('#ausr').value, a = $('#aact').value;
+  const rows = AL.filter(x => (!q || x.join(' ').toUpperCase().includes(q)) && (!u || x[1] === u) && (!a || x[3] === a));
+  $('#acnt').textContent = 'SHOWING ' + rows.length + ' OF ' + AL.length + ' ENTRIES (LATEST 500)';
+  $('#at').innerHTML = '<tr><th>TIME</th><th>USER</th><th>ROLE</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th></tr>' + (rows.length ? rows.map(x =>
+    `<tr><td data-l="TIME">${esc(x[0])}</td><td data-l="USER"><b>${esc(x[1])}</b></td><td data-l="ROLE"><span class="bg">${esc(x[2])}</span></td><td data-l="ACTION"><span class="bg ${/DELETE|FAILED/.test(x[3]) ? 'r' : /EDIT|CHANGED|UPDATED|RESTORE|SETTINGS|UNDONE/.test(x[3]) ? 'o' : 'y'}">${esc(x[3])}</span></td><td data-l="TARGET">${esc(x[4])}</td><td data-l="DETAILS" style="white-space:normal;min-width:260px">${esc(x[5])}</td></tr>`).join('') : '<tr><td data-l="">NO ENTRIES YET.</td></tr>');
+}
+function aCsv() {
+  const e = v => '"' + String(v).replace(/"/g, '""') + '"', t = [['TIMESTAMP', 'USER', 'ROLE', 'ACTION', 'TARGET', 'DETAILS'], ...AL].map(r => r.map(e).join(',')).join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + t], { type: 'text/csv' })); a.download = 'audit-log.csv'; a.click();
+}
+async function loadUsers(quiet) {
+  $('#surl').textContent = location.origin + location.pathname + '#scan';
+  if (VER < 4) return note('BACKEND IS OUTDATED. In Apps Script: Deploy > Manage deployments > pencil > Version: New version > Deploy.');
+  const r = await api({ action: 'users', pw: PW }, true, quiet); if (!r.ok) return quiet ? 0 : note(r.error);
+  UL = r.users; renderUsers(); if (r.log) renderLog(r.log); else loadLog();
+}
+function renderUsers() {
+  $('#ut').innerHTML = '<tr><th>USERNAME</th><th>FULL NAME</th><th>ROLE</th><th>STATUS</th><th>LAST LOGIN</th><th>ACTIONS</th></tr>' + (UL.length ? UL.map(u =>
+    `<tr><td data-l="USERNAME"><b>${esc(u[0])}</b></td><td data-l="FULL NAME">${esc(u[1])}</td><td data-l="ROLE"><span class="bg ${u[5] === 'ENCODER' ? 'o' : ''}">${esc(u[5] || 'SCANNER')}</span></td><td data-l="STATUS"><span class="bg ${u[2] === 'YES' ? 'y' : ''}">${u[2] === 'YES' ? 'ACTIVE' : 'DISABLED'}</span></td><td data-l="LAST LOGIN">${esc(u[4] || '-')}</td>` +
+    `<td class="act">${ib('', `editUser('${esc(u[0])}')`, 'edit', 'EDIT')}${ib('red', `delUser('${esc(u[0])}')`, 'trash', 'DELETE')}</td></tr>`).join('') : '<tr><td data-l="">NO STAFF ACCOUNTS YET.</td></tr>');
+}
+async function addUser() {
+  const m = $('#umsg'); m.textContent = '';
+  if (!await ask({ t: 'CREATE ACCOUNT?', m: 'Add the staff account "' + $('#nu').value + '"?', ok: 'CREATE', k: 'gn' })) return;
+  const r = await api({ action: 'userAdd', pw: PW, username: $('#nu').value, name: $('#nn').value, password: $('#np').value, role: $('#nr').value });
+  if (!r.ok) { m.textContent = r.error || 'FAILED'; return; }
+  $('#nn').value = $('#nu').value = $('#np').value = ''; m.textContent = 'ACCOUNT ADDED.'; loadUsers();
+}
+function editUser(un) {
+  const u = UL.find(x => x[0] === un); if (!u) return;
+  $('#eu').value = u[0]; $('#en').value = u[1]; $('#ep').value = ''; $('#ea').value = u[2] === 'YES' ? 'YES' : 'NO'; $('#er').value = u[5] || 'SCANNER'; $('#um').hidden = false;
+}
+async function saveUser() {
+  if (!await ask({ t: 'SAVE ACCOUNT?', m: 'Update the staff account "' + $('#eu').value + '"?', ok: 'SAVE', k: 'gn' })) return;
+  const r = await api({ action: 'userUpdate', pw: PW, username: $('#eu').value, name: $('#en').value, password: $('#ep').value, active: $('#ea').value, role: $('#er').value });
+  if (r.ok) { $('#um').hidden = true; loadUsers(); } else note(r.error);
+}
+async function delUser(un) {
+  if (!await ask({ t: 'DELETE STAFF ACCOUNT?', m: 'Delete "' + un + '"? They will no longer be able to scan.', ok: 'DELETE', k: 'rd' })) return;
+  const r = await api({ action: 'userDelete', pw: PW, username: un }); r.ok ? loadUsers() : note(r.error);
+}
+function renderLog(log) {
+  $('#lt').innerHTML = '<tr><th>TIME</th><th>PASS ID</th><th>NAME</th><th>ACTION</th><th>STAFF</th></tr>' + (log.length ? log.map(x =>
+    `<tr><td data-l="TIME">${esc(x[0])}</td><td data-l="PASS ID"><b>${esc(x[1])}</b></td><td data-l="NAME">${esc(x[2])}</td><td data-l="ACTION"><span class="bg ${x[3] === 'IN' ? 'y' : 'o'}">${x[3] === 'IN' ? 'CHECK IN' : 'CHECK OUT'}</span></td><td data-l="STAFF">${esc(x[4])}</td></tr>`).join('') : '<tr><td data-l="">NO SCANS YET.</td></tr>');
+}
+async function loadLog() {
+  const r = await api({ action: 'scanlog', pw: PW }); if (!r.ok) return;
+  renderLog(r.log);
+}
+
+// ---- scanner (staff)
+let ST = { token: '', name: '', user: '' }, MODE = 'IN', TORCH = false, TRACK = null, STREAM = null, SCANNING = false, BUSY = false, LASTC = { c: '', t: 0 }, DET = null, RECENT = [], AC = null;
+const cvs = document.createElement('canvas'), cctx = cvs.getContext('2d', { willReadFrequently: true });
+const sget = k => { try { return sessionStorage.getItem(k) || ''; } catch (x) { return ''; } };
+const sset = (k, v) => { try { sessionStorage.setItem(k, v); } catch (x) {} };
+function beep(kind) {
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume();
+    const seq = kind === 'OK' ? [[880, .12]] : kind === 'WARN' ? [[520, .12], [520, .12]] : [[200, .35]]; let t = AC.currentTime;
+    seq.forEach(([f, d]) => { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = f; o.connect(g); g.connect(AC.destination); g.gain.setValueAtTime(.2, t); o.start(t); o.stop(t + d); t += d + .08; });
+  } catch (x) {}
+  try { navigator.vibrate && navigator.vibrate(kind === 'OK' ? 80 : [120, 60, 120]); } catch (x) {}
+}
+async function staffLogin() {
+  $('#slerr').hidden = true; busy(true, 'SIGNING IN', 'Checking your account. Please wait...'); try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); AC.resume(); } catch (x) {}
+  try {
+    const r = await api({ action: 'slogin', user: $('#su').value, upw: $('#sp').value }); if (!r.ok) throw r.error;
+    ST = { token: r.token, name: r.name, user: r.user }; sset('osc_st', r.token); sset('osc_sn', r.name); sset('osc_su', r.user);
+    $('#sp').value = ''; ROLE = ['ENCODER', 'VERIFIER'].includes(r.role) ? r.role : 'SCANNER'; if (ROLE === 'SCANNER') openScanner(r.stats); else openEncoder(r.stats);
+  } catch (e) { $('#slerr').textContent = e || 'LOGIN FAILED'; $('#slerr').hidden = false; }
+  busy(false);
+}
+function openScanner(stats) {
+  show('scan'); $('#sback').hidden = ROLE !== 'ENCODER'; $('#swho').textContent = 'SIGNED IN AS ' + ST.name + ' (' + ST.user + ')';
+  MODE = sget('osc_mode') === 'OUT' ? 'OUT' : 'IN';
+  document.querySelectorAll('input[name=sm]').forEach(i => { i.checked = i.value === MODE; i.onchange = () => { MODE = i.value; sset('osc_mode', MODE); }; });
+  setStats(stats); setLive(false);
+}
+async function staffRestore() {
+  ST = { token: sget('osc_st'), name: sget('osc_sn'), user: sget('osc_su') }; if (!ST.token) return;
+  $('#slogin').style.visibility = 'hidden';
+  try {
+    const r = await api({ action: 'sinfo', token: ST.token }); $('#slogin').style.visibility = 'visible';
+    if (!r.ok) return staffLogout(true); ROLE = ['ENCODER', 'VERIFIER'].includes(r.role) ? r.role : 'SCANNER'; if (ROLE === 'SCANNER') openScanner(r.stats); else openEncoder(r.stats);
+  } catch (e) { $('#slogin').style.visibility = 'visible'; }
+}
+function staffLogout(expired) {
+  stopScan(); if (ST.token) api({ action: 'slogout', token: ST.token }).catch(() => {});
+  ['osc_st', 'osc_sn', 'osc_su'].forEach(k => { try { sessionStorage.removeItem(k); } catch (x) {} });
+  ST = { token: '', name: '', user: '' }; ROLE = ''; RECENT = []; $('#sres').innerHTML = ''; $('#slog').innerHTML = '';
+  $('#slogin').style.visibility = 'visible'; show('slogin');
+  if (expired === true) { $('#slerr').textContent = 'SESSION EXPIRED. PLEASE LOGIN AGAIN.'; $('#slerr').hidden = false; }
+}
+function setStats(s) { if (!s) return; $('#t1').textContent = s.registered; $('#t2').textContent = s.checkedIn; $('#t3').textContent = s.inside; }
+function camErr(m) { $('#cerr').textContent = m; $('#cerr').hidden = false; }
+function torchUI() { const b = $('#torch'); b.className = TORCH ? 'grn' : 'alt'; b.innerHTML = ico('flash') + (TORCH ? 'FLASHLIGHT: ON' : 'FLASHLIGHT'); }
+async function torchToggle() {
+  if (!TRACK) return;
+  try { await TRACK.applyConstraints({ advanced: [{ torch: !TORCH }] }); TORCH = !TORCH; }
+  catch (e) { camErr('THE FLASHLIGHT IS NOT SUPPORTED ON THIS DEVICE OR BROWSER.'); }
+  torchUI();
+}
+const camToggle = () => STREAM ? stopScan() : startScan();
+let WL = null;
+function goFull() { try { const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen; if (f) { const p = f.call(d); p && p.catch && p.catch(() => {}); } } catch (x) {} }
+function exitFull() { try { if (document.fullscreenElement || document.webkitFullscreenElement) { const f = document.exitFullscreen || document.webkitExitFullscreen, p = f.call(document); p && p.catch && p.catch(() => {}); } } catch (x) {} }
+async function wake(on) { try { if (on && navigator.wakeLock) WL = await navigator.wakeLock.request('screen'); else if (WL) { await WL.release(); WL = null; } } catch (x) {} }
+let CLK = 0;
+const tickClock = () => $('#lvc').textContent = new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).toUpperCase();
+function setLive(on) { document.body.classList.toggle('live', on); $('#scan').classList.toggle('live', on); clearInterval(CLK); if (on) { $('#lvt').textContent = CFG.siteTitle || 'OWWA SERBISYO CARAVAN'; tickClock(); CLK = setInterval(tickClock, 20000); } wake(on); }
+async function startScan() {
+  goFull();                       // must run straight from the tap, before waiting for the camera permission
+  busy(true, 'STARTING CAMERA', 'Please allow camera access if your phone asks. This can take a few seconds...');
+  try { await camStart(); } finally { busy(false); }
+  if (!STREAM) { exitFull(); return; }
+  setLive(true);
+}
+function stopScan() { camStop(); setLive(false); exitFull(); }
+async function camStart() {
+  $('#cerr').hidden = true;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return camErr('CAMERA IS NOT AVAILABLE ON THIS BROWSER. TYPE THE PASS ID BELOW INSTEAD.');
+  try {
+    STREAM = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    const v = $('#vid'); v.srcObject = STREAM; await v.play();
+    TRACK = STREAM.getVideoTracks()[0]; let caps = {}; try { caps = TRACK.getCapabilities ? TRACK.getCapabilities() : {}; } catch (x) {}
+    TORCH = false; $('#torch').hidden = !caps.torch; torchUI();
+    $('#cam').hidden = false; $('#scb').innerHTML = ico('x') + 'STOP SCAN'; SCANNING = true;
+    DET = null; if ('BarcodeDetector' in window) { try { DET = new BarcodeDetector({ formats: ['qr_code'] }); } catch (x) { DET = null; } }
+    if (!DET && !window.jsQR) camErr('QR READER FAILED TO LOAD. REFRESH THE PAGE, OR TYPE THE PASS ID BELOW.');
+    tick();
+  } catch (e) { camStop(); camErr(e && e.name === 'NotAllowedError' ? 'CAMERA PERMISSION WAS DENIED. ALLOW CAMERA ACCESS FOR THIS SITE, THEN TAP START CAMERA.' : 'COULD NOT START THE CAMERA. TAP START CAMERA TO TRY AGAIN, OR TYPE THE PASS ID BELOW.'); }
+}
+function camStop() {
+  SCANNING = false; if (STREAM) STREAM.getTracks().forEach(t => t.stop()); STREAM = null; TRACK = null; TORCH = false; $('#torch').hidden = true;
+  const v = $('#vid'); if (v) v.srcObject = null; $('#cam').hidden = true; $('#scb').innerHTML = ico('camera') + 'START SCAN';
+}
+async function tick() {
+  if (!SCANNING) return;
+  const v = $('#vid');
+  if (!BUSY && $('#rm').hidden && v.readyState >= 2 && v.videoWidth) {
+    let code = '';
     try {
-      const rows = s.getDataRange().getValues();
-      const i = rows.findIndex((r, n) => n > 0 && r[0] === d.id);
-      if (i < 0) return out_({ ok: false, error: 'RECORD NOT FOUND' });
-      const row = i + 1;
-      const rec = rows[i], who = [rec[2], rec[3]].join(', ');
-      if (d.action === 'delete') { audit_(actor, 'RECORD DELETED', d.id, who + ' | BIRTHDATE ' + str_(rec[6]) + ' | ' + rec[11] + ', ' + rec[10]); s.deleteRow(row); return out_({ ok: true }); }
-      if (d.action === 'checkin') {
-        s.getRange(row, 24, 1, 4).setValues([[d.value ? 'YES' : '', d.value ? now_() : '', '', d.value ? actor.user : '']]);
-        audit_(actor, d.value ? 'CHECK-IN' : 'CHECK-IN UNDONE', d.id, who);
-        return out_({ ok: true });
+      if (DET) { const r = await DET.detect(v); if (r.length) code = r[0].rawValue; }
+      else if (window.jsQR) {
+        const w = Math.min(640, v.videoWidth), hh = Math.round(w * v.videoHeight / v.videoWidth); cvs.width = w; cvs.height = hh; cctx.drawImage(v, 0, 0, w, hh);
+        const im = cctx.getImageData(0, 0, w, hh), r = jsQR(im.data, w, hh, { inversionAttempts: 'dontInvert' }); if (r) code = r.data;
       }
-      if (d.action === 'update') {
-        const ch = [];
-        Object.keys(d.values).forEach(h => {
-          const c = HEAD.indexOf(h);
-          if (c > 1 && c < 23) {
-            const t = String(d.values[h]).trim(), nv = h === 'EMAIL ADDRESS' ? t.toLowerCase() : t.toUpperCase(), ov = str_(rec[c]);
-            if (nv !== ov) { s.getRange(row, c + 1).setValue(nv); ch.push(h + ': ' + (ov || '(BLANK)') + ' -> ' + (nv || '(BLANK)')); }
-          }
-        });
-        if (ch.length) audit_(actor, 'RECORD EDITED', d.id, who + ' | ' + ch.join('; '));
-        return out_({ ok: true });
-      }
-    } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
-    return out_({ ok: false, error: 'UNKNOWN ACTION' });
-  } catch (err) { return out_({ ok: false, error: String(err) }); }
-}
-
-function register_(d, actor) {
-  const v = {};
-  K.forEach(k => { const t = String(d[k] || '').trim(); v[k] = k === 'email' ? t.toLowerCase() : t.toUpperCase(); });
-  const need = ['last','first','birth','sex','phone','email','prov','muni','brgy','isOfw','cat','site','pos'];
-  const rel = ['rel','oLast','oFirst','oMid','oSuf'];
-  if (v.isOfw === 'NO') need.push('rel', 'oLast', 'oFirst', 'oSuf'); else rel.forEach(k => v[k] = '');
-  for (const k of need) if (!v[k]) return { ok: false, error: 'PLEASE COMPLETE ALL REQUIRED FIELDS.' };
-  if (!/^09\d{2}-\d{3}-\d{4}$/.test(v.phone)) return { ok: false, error: 'INVALID CONTACT NUMBER.' };
-  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(v.email)) return { ok: false, error: 'INVALID EMAIL ADDRESS.' };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v.birth) || new Date(v.birth) > new Date()) return { ok: false, error: 'INVALID BIRTHDATE.' };
-
-  // PESSIMISTIC LOCK: only one registration at a time may run the check-and-save below; the others wait in line.
-  const lock = LockService.getScriptLock();
-  try { lock.waitLock(30000); } catch (e) { return { ok: false, error: 'THE SYSTEM IS VERY BUSY RIGHT NOW. PLEASE TRY AGAIN IN A FEW SECONDS.' }; }
-  try {
-    const s = sh_();
-    const rows = s.getDataRange().getValues();
-    // duplicate rule: same LAST NAME + FIRST NAME + BIRTHDATE
-    const dup = rows.slice(1).some(r => String(r[2]).trim() === v.last && String(r[3]).trim() === v.first && str_(r[6]) === v.birth);
-    if (dup) return { ok: false, dup: true, error: 'YOU ARE ALREADY REGISTERED. DUPLICATE ENTRIES ARE NOT ALLOWED.' };
-    // registration control (enforced here so it cannot be bypassed): the EVENT's open switch, closing date and max registrants
-    const cfg = getCfg_(), ev = getEvent_(CTX.id) || activeEvent_();
-    const today = Utilities.formatDate(new Date(), 'Asia/Manila', 'yyyy-MM-dd');
-    const open = ev.open, dl = ev.deadline, max = ev.max, used = rows.length - 1;
-    if (actor) {   // staff encoding by hand: the open / closing-date switches do not apply, but the maximum still does
-      if (max > 0 && used >= max) return { ok: false, error: 'THE REGISTRATION LIMIT OF ' + max + ' REGISTRANTS HAS BEEN REACHED.' };
-    } else if (!open || (dl && today > dl) || (max > 0 && used >= max))
-      return { ok: false, closed: true, error: ev.closedMsg || cfg.closedMsg || 'REGISTRATION IS NOW CLOSED. THANK YOU FOR YOUR INTEREST.' };
-    const rnd = Utilities.getUuid().replace(/-/g, '').slice(0, 3).toUpperCase();
-    const id = 'OSC-' + String(rows.length).padStart(4, '0') + '-' + rnd;
-    const now = new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' });
-    s.appendRow([id, now].concat(K.map(k => v[k]), ['', '']));
-    // the pass email is sent by emailPass_ once the website has made the pass image (so the image can be attached)
-    const mail = cfg.emailPass !== false;
-    if (mail) CacheService.getScriptCache().put('mailok_' + id, '1', 1800);
-    return { ok: true, id: id, mail: mail };
-  } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
-}
-
-// ===================== scanner staff accounts + check-in / check-out =====================
-function now_() { return new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }); }
-// Read only the LAST n rows of a log sheet (newest first) - stays fast no matter how long the log grows.
-function tail_(sheet, n) {
-  const last = sheet.getLastRow(); if (last < 2) return [];
-  const from = Math.max(2, last - n + 1);
-  return sheet.getRange(from, 1, last - from + 1, sheet.getLastColumn()).getValues().map(r => r.map(str_)).reverse();
-}
-function named_(name, head) {
-  const ss = SpreadsheetApp.getActive();
-  let s = ss.getSheetByName(name);
-  if (!s) {
-    s = ss.insertSheet(name); s.appendRow(head); s.setFrozenRows(1);
-    s.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#fff');
-    s.getRange(1, 1, s.getMaxRows(), head.length).setNumberFormat('@');
+    } catch (x) {}
+    if (code) handleCode(code);
   }
-  return s;
+  setTimeout(tick, 150);
 }
-function usersSheet_() {
-  const s = named_('Users', ['USERNAME', 'FULL NAME', 'PASSWORD HASH', 'SALT', 'ACTIVE', 'CREATED AT', 'LAST LOGIN', 'SESSION KEY', 'ROLE']);
-  if (s.getLastColumn() < 9) s.getRange(1, 9).setValue('ROLE').setFontWeight('bold').setBackground('#1e3a8a').setFontColor('#fff'); // older sheet: add the ROLE column
-  return s;
+function handleCode(raw, manual) {
+  const m = /OSC-\d{4,}-[A-Za-z0-9]{3}/i.exec(String(raw)), key = m ? m[0].toUpperCase() : String(raw).slice(0, 40);
+  if (!manual && key === LASTC.c && Date.now() - LASTC.t < 5000) return;
+  LASTC = { c: key, t: Date.now() };
+  if (!m) { showRes('ERR', 'INVALID QR CODE', null, 'THIS IS NOT AN OWWA SERBISYO CARAVAN ACCESS PASS.'); beep('ERR'); return; }
+  doScan(key);
 }
-function auditSheet_() { return named_('AuditLog', ['TIMESTAMP', 'USER', 'ROLE', 'ACTION', 'TARGET', 'DETAILS']); }
-// AUDIT TRAIL: who did what, when. Append-only; never edited or deleted by the system.
-function audit_(actor, action, target, details) {
-  const tag = CTX && CTX.name && /^(RECORD|CHECK-IN|DATA EXPORTED|RESTORE)/.test(action) ? '[' + CTX.name + '] ' : '';   // which event the entry belongs to
-  try { auditSheet_().appendRow([now_(), actor.user, actor.role, action, target || '', (tag + String(details || '')).slice(0, 900)]); } catch (e) {}
-}
-function logSheet_() { return named_('ScanLog', ['TIMESTAMP', 'PASS ID', 'NAME', 'ACTION', 'STAFF']); }
-function hash_(salt, pw) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + pw, Utilities.Charset.UTF_8)); }
-
-function findUser_(un) {
-  if (!un) return null;
-  const v = usersSheet_().getDataRange().getValues();
-  for (let i = 1; i < v.length; i++) {
-    if (String(v[i][0]).toLowerCase() === un)
-      return { row: i + 1, username: String(v[i][0]), name: String(v[i][1]), hash: String(v[i][2]), salt: String(v[i][3]), active: String(v[i][4]), key: String(v[i][7]), role: roleOf_(v[i][8]) };
-  }
-  return null;
-}
-
-function slogin_(d) {
-  const un = String(d.user || '').trim().toLowerCase(), cache = CacheService.getScriptCache(), fk = 'fail_' + un;
-  if (Number(cache.get(fk) || 0) >= 5) return { ok: false, error: 'TOO MANY FAILED ATTEMPTS. TRY AGAIN IN 10 MINUTES.' };
-  const u = findUser_(un);
-  if (!u || u.active !== 'YES' || u.hash !== hash_(u.salt, String(d.upw || ''))) {
-    cache.put(fk, String(Number(cache.get(fk) || 0) + 1), 600);
-    audit_({ user: un || '-', role: 'STAFF' }, 'LOGIN FAILED', '', '');
-    return { ok: false, error: 'INVALID USERNAME OR PASSWORD.' };
-  }
-  cache.remove(fk);
-  const token = Utilities.getUuid();
-  cache.put('st_' + token, u.username.toLowerCase() + '|' + u.key, 21600); // session lasts 6 hours
-  usersSheet_().getRange(u.row, 7).setValue(now_());
-  audit_({ user: u.username, role: u.role }, 'LOGIN', '', '');
-  return { ok: true, token: token, user: u.username, name: u.name, role: u.role, stats: stats_(sh_().getDataRange().getValues()) };
-}
-
-function staffAuth_(d) {
-  const v = d.token ? CacheService.getScriptCache().get('st_' + d.token) : null;
-  if (!v) return null;
-  const p = v.split('|'), u = findUser_(p[0]);
-  return u && u.active === 'YES' && u.key === p[1] ? u : null;
-}
-
-function stats_(rows) {
-  let t = 0, ci = 0, ins = 0;
-  for (let i = 1; i < rows.length; i++) {
-    if (!rows[i][0]) continue; t++;
-    if (rows[i][23] === 'YES') { ci++; if (!rows[i][25]) ins++; }
-  }
-  return { registered: t, checkedIn: ci, inside: ins };
-}
-
-// mode IN  : first time = check-in, already inside = warning, came back after check-out = re-entry
-// mode OUT : only for people who are inside; records the check-out time
-function scan_(d, u) {
-  const id = String(d.id || '').trim().toUpperCase(), mode = d.mode === 'OUT' ? 'OUT' : 'IN';
-  if (!/^OSC-\d{4,}-[A-Z0-9]{3}$/.test(id)) return { ok: true, level: 'ERR', title: 'INVALID QR CODE', message: 'THIS IS NOT AN OWWA SERBISYO CARAVAN ACCESS PASS.' };
-  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+function typing(on) { $('#scan').classList.toggle('typing', on); if (on) setTimeout(() => $('#mid2').scrollIntoView({ block: 'center' }), 120); }
+function manualScan2() { const i = $('#mid2'), v = i.value.trim(); if (!v) return; i.blur(); handleCode(v, true); i.value = ''; }
+function manualScan() { const v = $('#mid').value.trim(); if (!v) return; handleCode(v, true); $('#mid').value = ''; }
+async function doScan(id) {
+  if (BUSY) return; BUSY = true;
+  $('#skid').textContent = id; $('#skm').textContent = MODE === 'OUT' ? 'CHECKING OUT...' : 'CHECKING IN...'; $('#sk').hidden = false;
+  try { navigator.vibrate && navigator.vibrate(60); } catch (x) {}
+  $('#sres').innerHTML = '<div class="c" style="padding:18px;font-weight:700;color:var(--mu)">CHECKING ' + esc(id) + '...</div>';
   try {
-    const s = sh_(), rows = s.getDataRange().getValues();
-    const i = rows.findIndex((r, n) => n > 0 && r[0] === id);
-    if (i < 0) return { ok: true, level: 'ERR', title: 'PASS NOT FOUND', message: 'THIS PASS ID IS NOT IN THE REGISTRATION LIST.', person: { id: id, name: '', place: '' } };
-    const r = rows[i], row = i + 1, now = now_();
-    const person = {
-      id: id, place: [r[11], r[10]].filter(String).join(', '), cat: String(r[20] || ''), ofw: String(r[14] || ''),
-      name: (r[2] + ', ' + r[3] + ' ' + r[4] + ' ' + (String(r[5]).trim().toUpperCase() === 'N/A' ? '' : r[5])).replace(/\s+/g, ' ').trim()
-    };
-    const everIn = r[23] === 'YES', inside = everIn && !r[25];
-    let level = 'OK', title, msg, vals = null;
-    if (mode === 'IN') {
-      if (inside) { level = 'WARN'; title = 'ALREADY CHECKED IN'; msg = 'CHECKED IN AT ' + r[24]; }
-      else { vals = ['YES', everIn ? r[24] : now, '', u.username]; title = everIn ? 'RE-ENTRY RECORDED' : 'CHECKED IN'; msg = now; }
-    } else {
-      if (!everIn) { level = 'WARN'; title = 'NOT YET CHECKED IN'; msg = 'THIS PERSON HAS NO CHECK-IN RECORD, SO THERE IS NOTHING TO CHECK OUT.'; }
-      else if (r[25]) { level = 'WARN'; title = 'ALREADY CHECKED OUT'; msg = 'CHECKED OUT AT ' + r[25]; }
-      else { vals = ['YES', r[24], now, u.username]; title = 'CHECKED OUT'; msg = now; }
-    }
-    if (vals) {
-      s.getRange(row, 24, 1, 4).setValues([vals]);
-      logSheet_().appendRow([now, id, person.name, mode, u.username]);
-      r[23] = vals[0]; r[24] = vals[1]; r[25] = vals[2];
-    }
-    return { ok: true, level: level, title: title, message: msg, person: person, stats: stats_(rows) };
-  } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+    const r = await api({ action: 'scan', token: ST.token, id, mode: MODE }); $('#sk').hidden = true;
+    if (!r.ok) { if (r.expired) return staffLogout(true); showRes('ERR', 'ERROR', null, r.error); beep('ERR'); return; }
+    showRes(r.level, r.title, r.person, r.message); beep(r.level); setStats(r.stats);
+    RECENT.unshift({ t: new Date().toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' }), n: (r.person && r.person.name) || id, id, title: r.title, level: r.level });
+    RECENT = RECENT.slice(0, 10); renderRecent();
+  } catch (e) { showRes('ERR', 'NO CONNECTION', null, 'CHECK THE INTERNET CONNECTION AND SCAN AGAIN.'); beep('ERR'); }
+  finally { BUSY = false; $('#sk').hidden = true; }
 }
+const ico = n => '<svg class="i"><use href="#i-' + n + '"/></svg>';
+const ib = (c, fn, ic, label) => `<button class="${c} ib" title="${label}" aria-label="${label}" onclick="${fn}">${ico(ic)}<span>${label}</span></button>`;
+function showRes(level, title, p, msg) {
+  const c = { OK: ['#dcfce7', '#166534', '#22c55e', ico('check')], WARN: ['#fef3c7', '#92400e', '#f59e0b', ico('alert')], ERR: ['#fee2e2', '#991b1b', '#ef4444', ico('x')] }[level] || ['#fee2e2', '#991b1b', '#ef4444', ico('x')];
+  $('#sres').innerHTML = `<div style="background:${c[0]};border:2px solid ${c[2]};color:${c[1]};border-radius:14px;padding:16px;margin-top:14px;text-align:center"><div style="font-size:1.2rem;font-weight:800">${c[3]} ${esc(title)}</div>` +
+    (p ? `<div style="font-size:1.25rem;font-weight:800;margin-top:8px;color:var(--tx)">${esc(p.name || '')}</div><div style="font-family:Consolas,monospace;font-weight:700;color:var(--tx)">${esc(p.id || '')}</div>` + (p.place ? `<div style="font-size:.8rem;margin-top:4px">${esc(p.place)}</div>` : '') : '') +
+    (msg ? `<div style="font-size:.8rem;font-weight:700;margin-top:8px">${esc(msg)}</div>` : '') + '</div>';
+  showModal(level, title, p, msg);
+}
+let RMT = null;
+function closeModal() { clearTimeout(RMT); $('#rm').hidden = true; }
+function showModal(level, title, p, msg) {
+  const c = { OK: ['#16a34a', '#dcfce7', 'check'], WARN: ['#d97706', '#fef3c7', 'alert'], ERR: ['#dc2626', '#fee2e2', 'x'] }[level] || ['#dc2626', '#fee2e2', 'x'];
+  const sub = title === 'CHECKED IN' || title === 'RE-ENTRY RECORDED' ? 'WELCOME TO THE EVENT!' : title === 'CHECKED OUT' ? 'THANK YOU FOR ATTENDING!' : '';
+  $('#rmc').style.borderTopColor = c[0];
+  $('#rmc').innerHTML = `<div style="width:84px;height:84px;border-radius:50%;background:${c[1]};color:${c[0]};display:flex;align-items:center;justify-content:center;margin:0 auto 14px"><svg class="i" style="width:46px;height:46px;margin:0;stroke-width:2.6"><use href="#i-${c[2]}"/></svg></div>` +
+    `<div style="font-size:1.5rem;font-weight:800;color:${c[0]}">${esc(title)}</div>` + (sub ? `<div style="font-weight:700;color:var(--mu);margin-top:2px">${sub}</div>` : '') +
+    (p && p.name ? `<div style="font-size:1.3rem;font-weight:800;margin-top:14px;color:var(--tx)">${esc(p.name)}</div>` : '') +
+    (p && p.id ? `<div style="font-family:Consolas,monospace;font-weight:700;color:var(--tx)">${esc(p.id)}</div>` : '') +
+    (p && p.place ? `<div style="font-size:.8rem;margin-top:4px;color:var(--mu)">${esc(p.place)}</div>` : '') +
+    (msg ? `<div style="font-size:.82rem;font-weight:700;margin-top:10px;color:var(--mu)">${esc(msg)}</div>` : '') +
+    `<div class="row" style="margin-top:18px"><button onclick="closeModal()" style="flex-basis:100%">${ico('check')}OK, SCAN NEXT</button></div>`;
+  $('#rm').hidden = false; clearTimeout(RMT); RMT = setTimeout(closeModal, level === 'OK' ? 2200 : 4500);
+}
+function renderRecent() {
+  $('#slog').innerHTML = RECENT.map(x => `<div class="rec"><div><b>${esc(x.n)}</b><span style="color:var(--mu);font-size:.72rem">${esc(x.id)} &middot; ${esc(x.t)}</span></div><span class="bg ${x.level === 'OK' ? 'y' : x.level === 'WARN' ? 'o' : ''}">${esc(x.title)}</span></div>`).join('');
+}
+$('#sp').addEventListener('keydown', e => { if (e.key === 'Enter') staffLogin(); });
+$('#mid').addEventListener('keydown', e => { if (e.key === 'Enter') manualScan(); });
+window.addEventListener('hashchange', () => location.reload());
 
-function userAdmin_(d, actor) {
-  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+// ---- init
+hero();
+show('consent');
+fetch(API, { cache: 'no-store' }).then(r => r.json()).then(r => { CFG = { ...DEF, ...(r.config || {}) }; COUNT = +r.count || 0; EV = r.event || null; MAINT = r.maint || MAINT; VER = +r.ver || 0; hero(); if (MAINT.on && location.hash !== '#admin') { showMaint(); return; } if (isClosed() && !['#admin', '#scan'].includes(location.hash)) closed(); }).catch(() => {});
+// ---- admin session: stays signed in after refresh (this tab only, max 8 hours, cleared on logout / closing the tab)
+function logout() {
+  try { ['osc_pw', 'osc_t'].forEach(k => sessionStorage.removeItem(k)); } catch (x) {}
+  PW = ''; ROLE = ''; $('#pw').value = ''; $('#login').style.visibility = 'visible'; show('login');
+}
+async function restore() {
+  let pw = '', t = 0;
+  try { pw = sessionStorage.getItem('osc_pw') || ''; t = +sessionStorage.getItem('osc_t') || 0; } catch (x) {}
+  if (!pw) return;
+  if (Date.now() - t > 8 * 36e5) return logout();
+  $('#login').style.visibility = 'hidden'; PW = pw;
   try {
-    const sheet = usersSheet_(), un = String(d.username || '').trim().toLowerCase(), u = findUser_(un);
-    const name = String(d.name || '').trim().toUpperCase(), pw = String(d.password || '');
-    if (d.action === 'userAdd') {
-      if (!/^[a-z0-9._-]{3,20}$/.test(un)) return { ok: false, error: 'USERNAME MUST BE 3-20 CHARACTERS (LETTERS, NUMBERS, . _ -).' };
-      if (u) return { ok: false, error: 'USERNAME ALREADY EXISTS.' };
-      if (!name) return { ok: false, error: 'PLEASE ENTER THE FULL NAME.' };
-      if (pw.length < 6) return { ok: false, error: 'PASSWORD MUST BE AT LEAST 6 CHARACTERS.' };
-      const salt = Utilities.getUuid();
-      const role = roleOf_(d.role);
-      sheet.appendRow([un, name, hash_(salt, pw), salt, 'YES', now_(), '', Utilities.getUuid(), role]);
-      audit_(actor, 'STAFF ACCOUNT CREATED', un, role + ' | ' + name);
-      return { ok: true };
-    }
-    if (!u) return { ok: false, error: 'USER NOT FOUND.' };
-    if (d.action === 'userDelete') { audit_(actor, 'STAFF ACCOUNT DELETED', un, u.role + ' | ' + u.name); sheet.deleteRow(u.row); return { ok: true }; }
-    // update (validate first, then write)
-    if (d.name !== undefined && !name) return { ok: false, error: 'PLEASE ENTER THE FULL NAME.' };
-    if (pw && pw.length < 6) return { ok: false, error: 'PASSWORD MUST BE AT LEAST 6 CHARACTERS.' };
-    if (d.name !== undefined) sheet.getRange(u.row, 2).setValue(name);
-    if (pw) { const salt = Utilities.getUuid(); sheet.getRange(u.row, 3, 1, 2).setValues([[hash_(salt, pw), salt]]); sheet.getRange(u.row, 8).setValue(Utilities.getUuid()); } // new key = logs the user out everywhere
-    if (d.active !== undefined) { const a = d.active === 'YES' ? 'YES' : 'NO'; sheet.getRange(u.row, 5).setValue(a); if (a === 'NO') sheet.getRange(u.row, 8).setValue(Utilities.getUuid()); }
-    const ch = [];
-    if (d.name !== undefined && name !== u.name) ch.push('NAME: ' + u.name + ' -> ' + name);
-    if (pw) ch.push('PASSWORD RESET');
-    if (d.active !== undefined && (d.active === 'YES' ? 'YES' : 'NO') !== u.active) ch.push('STATUS: ' + u.active + ' -> ' + (d.active === 'YES' ? 'YES' : 'NO'));
-    if (d.role !== undefined) { const nr = roleOf_(d.role); if (nr !== u.role) { sheet.getRange(u.row, 9).setValue(nr); sheet.getRange(u.row, 8).setValue(Utilities.getUuid()); ch.push('ROLE: ' + u.role + ' -> ' + nr); } }
-    if (ch.length) audit_(actor, 'STAFF ACCOUNT UPDATED', un, ch.join('; '));
-    return { ok: true };
-  } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
+    const r = await api({ action: 'login', pw: PW, restore: true });
+    if (!r.ok) return logout();
+    $('#login').style.visibility = 'visible'; ROLE = 'ADMIN'; applyRole(); show('admin'); tab('H'); loadEvents(true); load(); setTimeout(() => { if (ROLE === 'ADMIN') { loadAudit(true); loadUsers(true); } }, 2500);
+  } catch (e) { $('#login').style.visibility = 'visible'; } // no connection: show the login form, keep the session
 }
-
-
-// ===================== email the access pass (image attached) =====================
-function html_(x) { return String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
-function emailPass_(d) {
-  const id = String(d.id || '').trim().toUpperCase();
-  if (!/^OSC-\d{4,}-[A-Z0-9]{3}$/.test(id)) return { ok: false, error: 'INVALID PASS ID.' };
-  if (getCfg_().emailPass === false) return { ok: false, error: 'EMAIL SENDING IS TURNED OFF.' };
-  const cache = CacheService.getScriptCache();
-  if (!cache.get('mailok_' + id)) return { ok: false, error: 'EMAIL ALREADY SENT OR TIME LIMIT PASSED.' }; // only right after registering, once
-  if (MailApp.getRemainingDailyQuota() < 1) return { ok: false, error: 'DAILY EMAIL LIMIT REACHED.' };
-  const lock = LockService.getScriptLock(); lock.waitLock(20000);
-  try {
-    const s = sh_(), rows = s.getDataRange().getValues();
-    const i = rows.findIndex((r, n) => n > 0 && r[0] === id);
-    if (i < 0) return { ok: false, error: 'PASS NOT FOUND.' };
-    const r = rows[i];
-    if (r[27]) return { ok: false, error: 'EMAIL ALREADY SENT.' };
-    let blob = null;
-    if (typeof d.img === 'string' && d.img.indexOf('data:image/png;base64,') === 0 && d.img.length < 3000000)
-      blob = Utilities.newBlob(Utilities.base64Decode(d.img.slice(22)), 'image/png', 'ACCESS-PASS-' + id + '.png');
-    const name = (r[3] + ' ' + r[2]).trim();
-    const html = '<div style="font-family:Arial,sans-serif;color:#0f1f4d;max-width:520px">' +
-      '<h2 style="color:#1e3a8a;margin:0 0 8px">Registration Confirmed</h2>' +
-      '<p>Hi <b>' + html_(name) + '</b>, thank you for registering for the OWWA Serbisyo Caravan.</p>' +
-      '<p>Your Access Pass ID: <b>' + html_(id) + '</b></p>' +
-      (blob ? '<p>Your Access Pass is attached to this email. Please present it (printed or on your phone) at the venue.</p><img src="cid:pass" alt="Access Pass" style="max-width:100%;border-radius:12px">'
-            : '<p>Please present this Access Pass ID at the venue.</p>') + '</div>';
-    const opt = { htmlBody: html, name: 'OWWA Serbisyo Caravan' };
-    if (blob) { opt.attachments = [blob]; opt.inlineImages = { pass: blob }; }
-    MailApp.sendEmail(r[9], (CTX.name || 'OWWA SERBISYO CARAVAN') + ' - YOUR ACCESS PASS', 'Thank you for registering' + (CTX.name ? ' for ' + CTX.name : '') + '! Your Access Pass ID: ' + id + '. Please present it at the venue.', opt);
-    s.getRange(i + 1, 28).setValue(now_());
-    cache.remove('mailok_' + id);
-    return { ok: true, attached: !!blob };
-  } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
-}
-
-// Lets a registrant re-open their access pass (e.g. after switching from Messenger's browser to Chrome/Safari).
-// Needs BOTH the pass ID and the birthdate, so a pass cannot be pulled up by guessing.
-function getPass_(d) {
-  const id = String(d.id || '').trim().toUpperCase(), bd = String(d.birth || '').trim();
-  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(bd)) return { ok: false, error: 'PLEASE ENTER YOUR PASS ID AND BIRTHDATE.' };
-  const r = sh_().getDataRange().getValues().slice(1).find(x => String(x[0]).trim().toUpperCase() === id && str_(x[6]) === bd);
-  if (!r) return { ok: false, error: 'NO MATCH FOUND. PLEASE CHECK YOUR PASS ID AND BIRTHDATE.' };
-  const sf = String(r[5]).trim().toUpperCase() === 'N/A' ? '' : r[5];
-  const mi = r[4] ? String(r[4]).trim()[0] + '.' : '';
-  return { ok: true, id: String(r[0]), name: [r[3], mi, r[2], sf].join(' ').replace(/\s+/g, ' ').trim(), loc: r[11] + ', ' + r[10] };
-}
-
-// Restore records from a backup file (rows are arrays in HEAD order).
-// mode 'merge'  : add only records that are not in the sheet yet (same PASS ID, or same last name + first name + birthdate)
-// mode 'replace': save a copy of the current data as a new tab, clear it, then load the file
-function restore_(d) {
-  const rows = d.rows, mode = d.mode === 'replace' ? 'replace' : 'merge';
-  if (!Array.isArray(rows) || !rows.length) return { ok: false, error: 'NO RECORDS TO RESTORE.' };
-  const lock = LockService.getScriptLock(); lock.waitLock(30000);
-  try {
-    const s = sh_(), W = HEAD.length;
-    const clean = rows.map(r => { const a = []; for (let i = 0; i < W; i++) a.push(r[i] == null ? '' : String(r[i]).trim()); return a; }).filter(a => a[0] && a[2] && a[3]);
-    if (!clean.length) return { ok: false, error: 'THE FILE HAS NO VALID RECORDS.' };
-    let snap = '';
-    if (mode === 'replace') {
-      snap = 'Backup ' + Utilities.formatDate(new Date(), 'Asia/Manila', 'yyyy-MM-dd HH-mm');
-      s.copyTo(SpreadsheetApp.getActive()).setName(snap);
-      if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, s.getMaxColumns()).clearContent();
-    }
-    const cur = s.getDataRange().getValues().slice(1);
-    const ids = new Set(cur.map(r => String(r[0]).trim().toUpperCase())), nb = new Set(cur.map(r => [String(r[2]).trim(), String(r[3]).trim(), str_(r[6])].join('|')));
-    const add = []; let skipped = 0;
-    clean.forEach(a => {
-      const id = a[0].toUpperCase(), k = [a[2], a[3], a[6]].join('|');
-      if (ids.has(id) || nb.has(k)) { skipped++; return; }
-      ids.add(id); nb.add(k); add.push(a);
-    });
-    if (add.length) {
-      const need = s.getLastRow() + add.length - s.getMaxRows();
-      if (need > 0) s.insertRowsAfter(s.getMaxRows(), need);
-      s.getRange(s.getLastRow() + 1, 1, add.length, W).setNumberFormat('@').setValues(add);
-    }
-    return { ok: true, added: add.length, skipped: skipped, snapshot: snap };
-  } finally { SpreadsheetApp.flush(); lock.releaseLock(); }
-}
+$('#pw').addEventListener('keydown', e => { if (e.key === 'Enter') adminLogin(); });
+if (location.hash === '#admin') { show('login'); restore(); }
+else if (location.hash === '#scan') { show('slogin'); staffRestore(); }
+</script>
+</body>
+</html>
