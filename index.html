@@ -301,6 +301,7 @@ section#admin{padding:0;background:transparent;box-shadow:none;border-radius:0;a
  .mn>[id^="tab"]:not([hidden]){padding:14px}
  .evg{grid-template-columns:1fr}
 }
+.pgr:empty{display:none}
 </style>
 </head>
 <body>
@@ -513,6 +514,8 @@ section#admin{padding:0;background:transparent;box-shadow:none;border-radius:0;a
       <div id="evl" class="evg"></div>
     </div>
     <div id="tabU" hidden>
+    <div class="stabs"><button id="su_acc" class="on" onclick="utab('acc')">ACCOUNTS</button><button id="su_log" onclick="utab('log')">SCAN LOG</button></div>
+    <div class="sp" id="up_acc">
     <div class="two">
       <div class="card"><h3>ADD STAFF ACCOUNT</h3><div class="g">
         <div class="full"><label>FULL NAME</label><input id="nn" autocomplete="off"></div>
@@ -527,16 +530,24 @@ section#admin{padding:0;background:transparent;box-shadow:none;border-radius:0;a
     </div>
     <h3 style="color:var(--pd)">STAFF ACCOUNTS</h3>
     <div class="tw"><table id="ut" class="rt"></table></div>
-    <h3 style="color:var(--pd);margin-top:20px">RECENT SCANS (LAST 300)</h3>
-    <div class="row" style="margin:0 0 10px"><button class="alt" onclick="loadLog()"><svg class="i"><use href="#i-refresh"/></svg>REFRESH LOG</button></div>
-    <div class="tw"><table id="lt" class="rt"></table></div>
+    <div class="pgr" id="pg_u"></div>
+    </div>
+    <div class="sp" id="up_log" hidden>
+      <p style="font-size:.82rem;color:var(--mu);margin-top:0">Check-ins and check-outs recorded by the scanners (latest 300).</p>
+      <div class="fb" style="grid-template-columns:2fr 1fr 1fr"><input id="lq" placeholder="SEARCH PASS ID, NAME OR STAFF..." oninput="lFilt()"><select id="lac" onchange="lFilt()"><option value="">ALL ACTIONS</option><option value="IN">CHECK IN</option><option value="OUT">CHECK OUT</option></select><span></span></div>
+      <div class="row" style="margin-top:12px"><button class="alt" onclick="loadLog()"><svg class="i"><use href="#i-refresh"/></svg>REFRESH LOG</button></div>
+      <div id="lcnt" class="cn"></div>
+      <div class="tw" style="margin-top:8px"><table id="lt" class="rt"></table></div>
+      <div class="pgr" id="pg_l"></div>
+    </div>
   </div>
     <div id="tabA" hidden>
     <p style="font-size:.82rem;color:var(--mu);margin-top:0">A record of who did what and when: edits (with the old and new values), deletions, check-ins, logins, staff-account changes, settings and restores. Entries cannot be changed from this page.</p>
-    <div class="fb"><input id="aq" placeholder="SEARCH USER, ACTION, PASS ID, DETAILS..." oninput="aRender()"><select id="ausr" onchange="aRender()"><option value="">ALL USERS</option></select><select id="aact" onchange="aRender()"><option value="">ALL ACTIONS</option></select><span></span></div>
+    <div class="fb"><input id="aq" placeholder="SEARCH USER, ACTION, PASS ID, DETAILS..." oninput="aFilt()"><select id="ausr" onchange="aFilt()"><option value="">ALL USERS</option></select><select id="aact" onchange="aFilt()"><option value="">ALL ACTIONS</option></select><span></span></div>
     <div class="row" style="margin-top:12px"><button class="alt" onclick="loadAudit()"><svg class="i"><use href="#i-refresh"/></svg>REFRESH</button><button onclick="aCsv()"><svg class="i"><use href="#i-download"/></svg>EXPORT CSV</button></div>
     <div id="acnt" class="cn"></div>
     <div class="tw" style="margin-top:8px"><table id="at" class="rt"></table></div>
+    <div class="pgr" id="pg_a"></div>
   </div>
     <div id="tabS" hidden>
       <div class="stabs"><button id="st_gen" class="on" onclick="stab(&#39;gen&#39;)">GENERAL</button><button id="st_brand" onclick="stab(&#39;brand&#39;)">BRANDING &amp; PASS</button><button id="st_reg" onclick="stab(&#39;reg&#39;)">REGISTRATION</button><button id="st_sec" onclick="stab(&#39;sec&#39;)">SECURITY &amp; ACCESS</button><button id="st_bak" onclick="stab(&#39;bak&#39;)">BACKUP &amp; RESTORE</button><button id="st_mnt" onclick="stab(&#39;mnt&#39;)">MAINTENANCE</button></div>
@@ -1126,7 +1137,7 @@ function tab(t) {
   TABS.forEach(k => { $('#tab' + k).hidden = t !== k; $('#n_' + k).classList.toggle('on', t === k); });
   $('#ahT').textContent = TT[t]; evLabels(); $('#sv').hidden = true; $('#dmsg').textContent = '';
   clearInterval(DAU); if (t === 'H') { try { $('#dauto').checked = localStorage.getItem('osc_da') === '1'; } catch (x) {} dauto(); }
-  if (t === 'U') { if (UL.length) { renderUsers(); loadUsers(true); } else loadUsers(); }
+  if (t === 'U') { if (UL.length) { renderUsers(); loadUsers(true); } else loadUsers(); utab(USUB, true); }
   if (t === 'A') { if (AL.length) { aRender(); loadAudit(true); } else loadAudit(); }
   if (t === 'E') { if (EVS.length) { renderEvents(); loadEvents(true); } else loadEvents(); }
   if (t === 'S') { document.querySelectorAll('[data-k]').forEach(i => { const v = CFG[i.dataset.k]; i.type === 'checkbox' ? i.checked = !!v : i.value = v == null ? '' : v }); stab(CURSUB); }
@@ -1338,7 +1349,7 @@ function aRender() {
   const q = U($('#aq').value), u = $('#ausr').value, a = $('#aact').value;
   const rows = AL.filter(x => (!q || x.join(' ').toUpperCase().includes(q)) && (!u || x[1] === u) && (!a || x[3] === a));
   $('#acnt').textContent = 'SHOWING ' + rows.length + ' OF ' + AL.length + ' ENTRIES (LATEST 500)';
-  $('#at').innerHTML = '<tr><th>TIME</th><th>USER</th><th>ROLE</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th></tr>' + (rows.length ? rows.map(x =>
+  $('#at').innerHTML = '<tr><th>TIME</th><th>USER</th><th>ROLE</th><th>ACTION</th><th>TARGET</th><th>DETAILS</th></tr>' + (rows.length ? paged('a', rows, 20).map(x =>
     `<tr><td data-l="TIME">${esc(x[0])}</td><td data-l="USER"><b>${esc(x[1])}</b></td><td data-l="ROLE"><span class="bg">${esc(x[2])}</span></td><td data-l="ACTION"><span class="bg ${/DELETE|FAILED/.test(x[3]) ? 'r' : /EDIT|CHANGED|UPDATED|RESTORE|SETTINGS|UNDONE/.test(x[3]) ? 'o' : 'y'}">${esc(x[3])}</span></td><td data-l="TARGET">${esc(x[4])}</td><td data-l="DETAILS" style="white-space:normal;min-width:260px">${esc(x[5])}</td></tr>`).join('') : '<tr><td data-l="">NO ENTRIES YET.</td></tr>');
 }
 function aCsv() {
@@ -1352,7 +1363,7 @@ async function loadUsers(quiet) {
   UL = r.users; renderUsers(); if (r.log) renderLog(r.log); else loadLog();
 }
 function renderUsers() {
-  $('#ut').innerHTML = '<tr><th>USERNAME</th><th>FULL NAME</th><th>ROLE</th><th>STATUS</th><th>LAST LOGIN</th><th>ACTIONS</th></tr>' + (UL.length ? UL.map(u =>
+  $('#ut').innerHTML = '<tr><th>USERNAME</th><th>FULL NAME</th><th>ROLE</th><th>STATUS</th><th>LAST LOGIN</th><th>ACTIONS</th></tr>' + (UL.length ? paged('u', UL, 10).map(u =>
     `<tr><td data-l="USERNAME"><b>${esc(u[0])}</b></td><td data-l="FULL NAME">${esc(u[1])}</td><td data-l="ROLE"><span class="bg ${u[5] === 'ENCODER' ? 'o' : ''}">${esc(u[5] || 'SCANNER')}</span></td><td data-l="STATUS"><span class="bg ${u[2] === 'YES' ? 'y' : ''}">${u[2] === 'YES' ? 'ACTIVE' : 'DISABLED'}</span></td><td data-l="LAST LOGIN">${esc(u[4] || '-')}</td>` +
     `<td class="act">${ib('', `editUser('${esc(u[0])}')`, 'edit', 'EDIT')}${ib('red', `delUser('${esc(u[0])}')`, 'trash', 'DELETE')}</td></tr>`).join('') : '<tr><td data-l="">NO STAFF ACCOUNTS YET.</td></tr>');
 }
@@ -1376,12 +1387,31 @@ async function delUser(un) {
   if (!await ask({ t: 'DELETE STAFF ACCOUNT?', m: 'Delete "' + un + '"? They will no longer be able to scan.', ok: 'DELETE', k: 'rd' })) return;
   const r = await api({ action: 'userDelete', pw: PW, username: un }); r.ok ? loadUsers() : note(r.error);
 }
+// ---- pagination for the tables (staff accounts, scan log, audit log)
+const PGS = {};
+function paged(key, rows, per) {
+  const pages = Math.max(1, Math.ceil(rows.length / per)), pg = Math.min(PGS[key] || 0, pages - 1), el = $('#pg_' + key); PGS[key] = pg;
+  el.innerHTML = pages > 1 ? `<button class="alt" ${pg ? '' : 'disabled'} onclick="pgGo('${key}',-1)">&larr; PREV</button><span>PAGE ${pg + 1} OF ${pages} &middot; ${pg * per + 1}-${Math.min(rows.length, pg * per + per)} OF ${rows.length}</span><button class="alt" ${pg < pages - 1 ? '' : 'disabled'} onclick="pgGo('${key}',1)">NEXT &rarr;</button>` : '';
+  return rows.slice(pg * per, pg * per + per);
+}
+function pgGo(key, d) { PGS[key] = Math.max(0, (PGS[key] || 0) + d); ({ u: renderUsers, l: () => renderLog(), a: aRender })[key](); $('#' + { u: 'ut', l: 'lt', a: 'at' }[key]).scrollIntoView({ block: 'nearest' }); }
+function aFilt() { PGS.a = 0; aRender(); }
+function lFilt() { PGS.l = 0; renderLog(); }
+let USUB = 'acc';
+function utab(k, quiet) {   // tabs inside Staff: Accounts | Scan log
+  USUB = k; ['acc', 'log'].forEach(x => { $('#up_' + x).hidden = x !== k; $('#su_' + x).classList.toggle('on', x === k); });
+  if (k === 'log') { renderLog(); if (!quiet) loadLog(true); }
+}
+let SLG = [];
 function renderLog(log) {
-  $('#lt').innerHTML = '<tr><th>TIME</th><th>PASS ID</th><th>NAME</th><th>ACTION</th><th>STAFF</th></tr>' + (log.length ? log.map(x =>
+  if (log) SLG = log;
+  const q = U($('#lq').value), a = $('#lac').value, rows = SLG.filter(x => (!q || x.join(' ').toUpperCase().includes(q)) && (!a || x[3] === a));
+  $('#lcnt').textContent = 'SHOWING ' + rows.length + ' OF ' + SLG.length + ' SCANS (LATEST 300)';
+  $('#lt').innerHTML = '<tr><th>TIME</th><th>PASS ID</th><th>NAME</th><th>ACTION</th><th>STAFF</th></tr>' + (rows.length ? paged('l', rows, 20).map(x =>
     `<tr><td data-l="TIME">${esc(x[0])}</td><td data-l="PASS ID"><b>${esc(x[1])}</b></td><td data-l="NAME">${esc(x[2])}</td><td data-l="ACTION"><span class="bg ${x[3] === 'IN' ? 'y' : 'o'}">${x[3] === 'IN' ? 'CHECK IN' : 'CHECK OUT'}</span></td><td data-l="STAFF">${esc(x[4])}</td></tr>`).join('') : '<tr><td data-l="">NO SCANS YET.</td></tr>');
 }
-async function loadLog() {
-  const r = await api({ action: 'scanlog', pw: PW }); if (!r.ok) return;
+async function loadLog(quiet) {
+  const r = await api({ action: 'scanlog', pw: PW }, true, quiet); if (!r.ok) return;
   renderLog(r.log);
 }
 
